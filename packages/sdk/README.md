@@ -1,0 +1,203 @@
+# voiceai-sdk
+
+> Pre-release. `voiceai-sdk` is a working name and the package is marked `private` so it cannot be published by accident.
+
+One TypeScript API for voice agents in which each stage (voice activity detection, speech-to-text, text-to-speech) can run **on the device**, **on your server** or **in the cloud**, with ordered fallbacks between them. Your code is the same wherever a stage runs; the session reports where each stage actually ran.
+
+- Pure ESM on web-standard APIs. Runs in Node 22+, Bun and browsers. No runtime dependencies.
+- On-device models (Silero, Whisper, Moonshine, Kokoro) are optional peer packages, loaded only if you use them.
+- Barge-in that knows how much of the reply the caller actually heard, and keeps that in the conversation history.
+- Transports for phone calls (Twilio Media Streams), raw WebSocket audio and the browser microphone.
+- A conformance suite for writing your own providers.
+
+## Quick start
+
+Inside this repo the package is an npm workspace, so `import "voiceai-sdk"` resolves to `packages/sdk`. Its entry points point at `dist/`, so build it once with `npm run build -w voiceai-sdk`.
+
+```ts
+import { createSession } from "voiceai-sdk";
+import { mock } from "voiceai-sdk/mock";
+
+await using session = await createSession(mock({ transcripts: ["book a table for two"] }));
+
+const { text } = await session.transcribe(audioBytes); // WAV is detected; raw audio is PCM16 at 16 kHz
+const speech = await session.speak("Done. See you at eight.");
+console.log(text, speech.durationMs);
+```
+
+`mock()` needs no keys or models, so it is a good way to build the rest of an app first.
+
+## Choosing where each stage runs
+
+Pass one provider for everything, or a pipeline with a provider or fallback list per stage. The first available candidate is used; if it fails during a call, the session moves to the next one.
+
+```ts
+import { createSession } from "voiceai-sdk";
+import { deepgram } from "voiceai-sdk/deepgram";
+import { device } from "voiceai-sdk/device";
+
+const session = await createSession({
+  vad: device.silero(),                       // always local
+  stt: [deepgram(), device.whisper()],        // cloud first, on-device when offline or failing
+  tts: [deepgram(), device.kokoro()],
+});
+
+session.on("placement", (e) => console.log(`${e.stage} → ${e.provider} (${e.placement}, ${e.reason})`));
+console.log(session.placement.stt); // { provider: "deepgram", placement: "cloud", candidates: [...] }
+```
+
+A provider reports itself unavailable instead of failing later: `deepgram()` without `DEEPGRAM_API_KEY`, `apiKey` or `accessToken` (or when the browser is offline) is skipped, and the reason is kept in `session.placement`.
+
+## Conversations
+
+Connect a transport and hand `converse` a function from what the caller said to what to say back. Return a string, or an async iterable of text (for example an LLM stream): replies are spoken sentence by sentence as the text arrives.
+
+```ts
+session.connect(transport);
+await session.converse(async (text, { signal, history }) => {
+  return llm.stream({ messages: [...history, { role: "user", text }], signal });
+});
+```
+
+When the caller talks over a reply, playback stops, the transport's queue is cleared, `signal` aborts, and the history records only what the caller heard, estimated from the playback position and usually right to within a few words (`{ role: "assistant", text: "Once upon a time. There was", interrupted: true }`). If the caller keeps talking just after their turn ends, the two turns are merged instead of answered separately.
+
+Events: `transcript`, `interrupt`, `speech.start`, `speech.end`, `placement`, `metrics` (per-turn transcribe and reply latency), `error`, `close`.
+
+### Phone calls (Twilio)
+
+```ts
+import { WebSocketServer } from "ws";
+import { createSession } from "voiceai-sdk";
+import { deepgram } from "voiceai-sdk/deepgram";
+import { twilioMediaStream } from "voiceai-sdk/twilio";
+
+new WebSocketServer({ port: 8080 }).on("connection", async (socket) => {
+  const call = twilioMediaStream(socket);
+  await using session = await createSession(deepgram());
+  session.connect(call);
+  await session.converse((text) => answer(text)); // resolves when the call ends
+});
+```
+
+### Browser to your server
+
+On the server, `webSocketAudio(socket)` from `voiceai-sdk/ws` is the transport (binary PCM16 plus small JSON `mark` / `clear` / `hangup` messages; the protocol is documented in [src/transports/ws.ts](src/transports/ws.ts)). In the browser:
+
+```ts
+import { connectAudioSocket } from "voiceai-sdk/browser";
+
+const call = await connectAudioSocket("wss://example.com/voice");
+// call.setMuted(true), await call.close()
+```
+
+Keep API keys on the server. For direct browser-to-Deepgram streaming, mint a short-lived token server-side with `deepgramToken()` and pass `accessToken` to `deepgram()`. Deepgram only lets keys with enough permission create tokens; others get an `auth` error with status 403.
+
+### Entirely on your server
+
+The same three models run in Node and Bun with no network after the first download.
+
+```bash
+npm install @huggingface/transformers@3 kokoro-js onnxruntime-node@1.21.0
+```
+
+```ts
+const models = { cacheDir: "/var/models" };
+const session = await createSession({
+  vad: device.silero(),
+  stt: device.moonshine({ ...models, dtype: "q8" }),
+  tts: device.kokoro(models),
+});
+```
+
+- Whisper, Moonshine and Kokoro each run in **their own process**. ONNX Runtime computes without yielding in Node, so in the main process one spoken sentence blocks turn detection: an interruption took 8 seconds in our test, against 0.6 in separate processes. Pass `worker: false` to turn this off. If your server code is bundled, keep `voiceai-sdk` external so the process can be started.
+- Those versions match on purpose. `kokoro-js` 1.2 needs Transformers.js 3, which pins `onnxruntime-node` 1.21.0. Installing the latest of each gives you three copies of a runtime of about 100 MB (download size).
+- Whisper assumes English unless you set the session's `language`.
+- Call `provider.ext.preload()` at startup so the first caller does not wait for the model to load.
+
+### Entirely in the browser
+
+```ts
+import { createSession } from "voiceai-sdk";
+import { device } from "voiceai-sdk/device";
+import { browserAudio } from "voiceai-sdk/browser";
+
+const session = await createSession({ vad: device.silero(), stt: device.moonshine(), tts: device.kokoro() });
+session.connect(await browserAudio());
+await session.converse((text) => `You said ${text}.`);
+```
+
+This needs the peer packages `onnxruntime-web`, `@huggingface/transformers` and `kokoro-js`. Models download on first use (Silero is about 2 MB; Whisper, Moonshine and Kokoro are 65 to 95 MB each at `q8`, and several times that at full precision). With a bundler, pass the import yourself so it can be resolved: `device.silero({ load: () => import("onnxruntime-web") })`. `device.probe()` reports WebGPU, WASM threads, memory and cores so you can decide what to run locally.
+
+## Errors
+
+Every failure is a `VoiceError` with a `code`: `unsupported`, `auth`, `rate_limited`, `timeout`, `network`, `provider_error`, `closed` or `invalid_audio`. Options a provider cannot honour are refused with `unsupported` rather than ignored (for example a `speed` on Deepgram, or a `language` that Moonshine does not speak).
+
+## Writing a provider
+
+```ts
+import { createProvider } from "voiceai-sdk/provider";
+import { conformance } from "voiceai-sdk/provider/testing";
+
+export const myStt = () =>
+  createProvider({
+    name: "my-stt",
+    placement: "cloud",
+    capabilities: { streamingStt: false },
+    async transcribe(pcm, { signal }) { // pcm: Int16Array at ctx.sampleRate
+      return { text: await callMyApi(pcm, { signal }) };
+    },
+  });
+
+await conformance(myStt(), { audio: "./fixtures" }); // throws a readable report on failure
+```
+
+## Entry points
+
+| Import | Contents |
+| --- | --- |
+| `voiceai-sdk` | `createSession`, `Session`, `VoiceError`, `memoryTransport`, `energyVad`, types |
+| `voiceai-sdk/deepgram` | `deepgram()`, `deepgramToken()` |
+| `voiceai-sdk/device` | `device.silero`, `whisper`, `moonshine`, `kokoro`, `energy`, `probe` |
+| `voiceai-sdk/twilio` | `twilioMediaStream()` |
+| `voiceai-sdk/ws` | `webSocketAudio()` |
+| `voiceai-sdk/browser` | `browserAudio()`, `connectAudioSocket()` |
+| `voiceai-sdk/mock` | `mock()` |
+| `voiceai-sdk/audio` | WAV, μ-law, PCM and resampling helpers |
+| `voiceai-sdk/provider`, `voiceai-sdk/provider/testing` | `createProvider()`, `conformance()` |
+
+## Status
+
+101 automated tests pass on Node and Bun. On 2026-12-23 the SDK was also run against real services and models, on one laptop (Ryzen 7 250 under WSL, slow internet connection), with recordings of human speech.
+
+| Speech-to-text, 73 LibriSpeech clips | Word errors |
+| --- | --- |
+| Deepgram nova-3 (cloud) | 4.6% |
+| Moonshine base, q8 (on the CPU) | 7.7% |
+| Whisper base, q8 (on the CPU) | 11.7% |
+
+All 73 clips are the same speaker reading aloud, so expect different numbers on real calls.
+
+| Spoken conversation | Deepgram | On-device, no network |
+| --- | --- | --- |
+| End of speech to start of reply | 2.6 to 3.6 s | 4.1 to 5.1 s |
+| Caller interrupts to reply stops | 0.5 s | 0.6 s |
+
+Each column is one or two short conversations. Reply times include the 0.7 s of silence that ends a turn, and exclude any LLM. Silero kept 67 of the 73 clips as a single turn and missed none (65 with added noise); the built-in level detector managed 64, and 52 with noise.
+
+Known limits:
+
+- Kokoro at q8 took about 1.2 s to generate each second of speech on that CPU, so longer replies have gaps between sentences.
+- In a browser without WebGPU, models run on the page's main thread. We have not measured it, but expect them to hold up interruptions there, as they did in Node before they got their own process. Use WebGPU or a cloud provider there.
+
+Not yet tested: a real microphone or live caller, a real Twilio call, on-device models in a browser, downloading models through `cacheDir` (the test models were fetched beforehand), Deepgram browser tokens, Cloudflare Workers, and `connectAudioSocket` end to end.
+
+Not built yet: an OpenAI Realtime adapter, semantic turn detection, OpenTelemetry export, more cloud providers, LiveKit and React Native.
+
+## Development
+
+```bash
+npm test            # node --test
+npm run test:bun
+npm run typecheck
+npm run build       # emits dist/
+```

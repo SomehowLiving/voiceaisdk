@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:sdk": "npm test -w voiceai-sdk"
   },
   "dependencies": {
     "geist": "^1.9.2",
@@ -23,5 +24,8 @@
     "eslint": "^10",
     "eslint-config-next": "16.5.0",
     "typescript": "^5"
-  }
+  },
+  "workspaces": [
+    "packages/*"
+  ]
 }

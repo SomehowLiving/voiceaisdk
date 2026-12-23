@@ -1,0 +1,248 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { pcmToBytes } from "../src/audio/pcm.ts";
+import { decodeWav } from "../src/audio/wav.ts";
+import { createSession } from "../src/index.ts";
+import { deepgram, deepgramToken } from "../src/providers/deepgram.ts";
+import { FakeSocket, tick, tone, until } from "./helpers.ts";
+
+type Call = { url: string; init: RequestInit };
+
+function fakeFetch(respond: (call: Call) => Response) {
+  const calls: Call[] = [];
+  const fn = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const call = { url: String(input), init };
+    calls.push(call);
+    return respond(call);
+  }) as typeof fetch;
+  return { fn, calls };
+}
+
+describe("deepgram()", () => {
+  test("reports itself unavailable without credentials", () => {
+    const saved = process.env.DEEPGRAM_API_KEY;
+    delete process.env.DEEPGRAM_API_KEY;
+    try {
+      assert.equal(typeof deepgram().available?.(), "string");
+      assert.equal(deepgram({ apiKey: "k" }).available?.(), true);
+    } finally {
+      if (saved !== undefined) process.env.DEEPGRAM_API_KEY = saved;
+    }
+  });
+
+  test("transcribe posts WAV with Token auth and maps words", async () => {
+    const { fn, calls } = fakeFetch(() =>
+      Response.json({
+        results: {
+          channels: [
+            {
+              alternatives: [
+                {
+                  transcript: "hello world",
+                  words: [
+                    { word: "hello", punctuated_word: "Hello", start: 0.1, end: 0.4, confidence: 0.98 },
+                    { word: "world", punctuated_word: "world.", start: 0.5, end: 0.9, confidence: 0.95 },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    await using session = await createSession(deepgram({ apiKey: "secret", fetch: fn, model: "nova-3" }), { language: "en" });
+    const result = await session.transcribe(pcmToBytes(tone(500)));
+    assert.equal(result.text, "hello world");
+    assert.deepEqual(result.words[0], { text: "Hello", startMs: 100, endMs: 400, confidence: 0.98 });
+    const url = new URL(calls[0].url);
+    assert.equal(url.pathname, "/v1/listen");
+    assert.equal(url.searchParams.get("model"), "nova-3");
+    assert.equal(url.searchParams.get("language"), "en");
+    const headers = calls[0].init.headers as Record<string, string>;
+    assert.equal(headers.Authorization, "Token secret");
+    const sent = decodeWav(calls[0].init.body as Uint8Array);
+    assert.equal(sent.sampleRate, 16000);
+    assert.equal(sent.pcm.length, 8000);
+  });
+
+  test("HTTP errors map to VoiceError codes", async () => {
+    const { fn } = fakeFetch(() => new Response("bad key", { status: 401 }));
+    await using session = await createSession(deepgram({ apiKey: "nope", fetch: fn }));
+    await assert.rejects(session.transcribe(pcmToBytes(tone(200))), { code: "auth", provider: "deepgram", status: 401 });
+  });
+
+  test("speak streams raw linear16 at the session rate, across odd chunk boundaries", async () => {
+    const pcm = tone(100, 24000);
+    const bytes = pcmToBytes(pcm);
+    const { fn, calls } = fakeFetch(
+      () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(bytes.subarray(0, 101));
+              controller.enqueue(bytes.subarray(101));
+              controller.close();
+            },
+          }),
+        ),
+    );
+    await using session = await createSession(deepgram({ apiKey: "k", fetch: fn }), { sampleRate: 24000 });
+    const result = await session.speak("Hello.", { voice: "aura-2-orion-en" });
+    assert.deepEqual(new Int16Array(result.audio.buffer, result.audio.byteOffset, result.audio.length / 2), pcm);
+    const url = new URL(calls[0].url);
+    assert.equal(url.pathname, "/v1/speak");
+    assert.equal(url.searchParams.get("model"), "aura-2-orion-en");
+    assert.equal(url.searchParams.get("sample_rate"), "24000");
+    assert.equal(url.searchParams.get("container"), "none");
+    assert.equal(calls[0].init.body, JSON.stringify({ text: "Hello." }));
+  });
+
+  test("speed is refused instead of ignored", async () => {
+    const { fn } = fakeFetch(() => new Response(new Uint8Array(0)));
+    await using session = await createSession(deepgram({ apiKey: "k", fetch: fn }));
+    await assert.rejects(session.speak("Hi.", { speed: 1.2 }).then((r) => r), { code: "unsupported" });
+  });
+
+  test("accessToken uses Bearer auth for REST and the bearer subprotocol for streams", async () => {
+    const { fn, calls } = fakeFetch(() => Response.json({ results: { channels: [{ alternatives: [{ transcript: "" }] }] } }));
+    let protocols: string[] | undefined;
+    let opened: FakeSocket | undefined;
+    class Socket extends FakeSocket {
+      constructor(_url: string, p?: string | string[]) {
+        super();
+        protocols = p as string[];
+        opened = this;
+        setTimeout(() => this.dispatch("open"), 0);
+      }
+    }
+    const provider = deepgram({ accessToken: async () => "jwt-123", fetch: fn, WebSocket: Socket });
+    await using session = await createSession(provider);
+    await session.transcribe(pcmToBytes(tone(100)));
+    assert.equal((calls[0].init.headers as Record<string, string>).Authorization, "Bearer jwt-123");
+    async function* nothing() {}
+    const iterator = session.listen(nothing())[Symbol.asyncIterator]();
+    const first = iterator.next();
+    await until(() => protocols !== undefined, 1000, "socket");
+    assert.deepEqual(protocols, ["bearer", "jwt-123"]);
+    // Deepgram closes the stream after CloseStream; the iterator then ends.
+    await until(() => opened!.json().some((m) => m.type === "CloseStream"), 1000, "CloseStream");
+    opened!.close(1000);
+    assert.equal((await first).done, true);
+  });
+
+  test("listen turns interim and final Results into partial and final events", async () => {
+    let socket: FakeSocket | undefined;
+    let url = "";
+    class Socket extends FakeSocket {
+      constructor(u: string) {
+        super();
+        url = u;
+        socket = this;
+        setTimeout(() => this.dispatch("open"), 0);
+      }
+    }
+    await using session = await createSession(deepgram({ apiKey: "k", WebSocket: Socket }));
+    async function* audio() {
+      yield pcmToBytes(tone(100));
+      await tick(30);
+    }
+    const events: string[] = [];
+    const consumer = (async () => {
+      for await (const event of session.listen(audio())) events.push(`${event.type}:${event.text}`);
+    })();
+    await until(() => !!socket && socket.binary().length > 0, 1000, "audio sent");
+    const results = (text: string, is_final: boolean, speech_final: boolean, start: number) =>
+      JSON.stringify({ type: "Results", start, duration: 0.5, is_final, speech_final, channel: { alternatives: [{ transcript: text, words: [] }] } });
+    socket!.receive(results("book a", false, false, 0));
+    socket!.receive(results("book a table", true, false, 0));
+    socket!.receive(results("for two", false, false, 0.5));
+    socket!.receive(results("for two", true, true, 0.5));
+    socket!.receive(results("thanks", true, false, 2));
+    socket!.receive(JSON.stringify({ type: "UtteranceEnd" }));
+    await until(() => socket!.json().some((m) => m.type === "CloseStream"), 1000, "CloseStream");
+    socket!.close(1000);
+    await consumer;
+    assert.deepEqual(events, [
+      "partial:book a",
+      "partial:book a table",
+      "partial:book a table for two",
+      "final:book a table for two",
+      "partial:thanks",
+      "final:thanks",
+    ]);
+    const query = new URL(url).searchParams;
+    assert.equal(query.get("encoding"), "linear16");
+    assert.equal(query.get("interim_results"), "true");
+    assert.equal(new URL(url).protocol, "wss:");
+  });
+
+  test("listVoices maps Aura models", async () => {
+    const { fn } = fakeFetch(() =>
+      Response.json({
+        tts: [{ name: "thalia", canonical_name: "aura-2-thalia-en", languages: ["en-US"], metadata: { tags: ["feminine"] } }],
+      }),
+    );
+    const voices = await deepgram({ apiKey: "k", fetch: fn }).listVoices!({ signal: new AbortController().signal });
+    assert.deepEqual(voices, [{ id: "aura-2-thalia-en", name: "thalia", language: "en-US", gender: "female" }]);
+  });
+
+  test("a request dropped by the network is retried once, and an aborted one is not", async () => {
+    const dropped = () => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }) });
+    let calls = 0;
+    let failures = 1;
+    const fn = (async () => {
+      if (calls++ < failures) throw dropped();
+      return Response.json({ results: { channels: [{ alternatives: [{ transcript: "still here" }] }] } });
+    }) as unknown as typeof fetch;
+    await using session = await createSession(deepgram({ apiKey: "k", fetch: fn }));
+    assert.equal((await session.transcribe(pcmToBytes(tone(100)))).text, "still here");
+    assert.equal(calls, 2);
+
+    calls = 0;
+    failures = Infinity;
+    await assert.rejects(session.transcribe(pcmToBytes(tone(100))), { code: "network", message: "deepgram: fetch failed (UND_ERR_SOCKET)" });
+    assert.equal(calls, 2);
+
+    const controller = new AbortController();
+    calls = 0;
+    const aborting = (async () => {
+      calls++;
+      controller.abort();
+      throw dropped();
+    }) as unknown as typeof fetch;
+    const ctx = { signal: controller.signal, sampleRate: 16000, encoding: "pcm16" as const };
+    await assert.rejects(deepgram({ apiKey: "k", fetch: aborting }).transcribe!(tone(100), ctx));
+    assert.equal(calls, 1);
+  });
+
+  test("a stream refused because of the key is an auth error, not a network error", async () => {
+    // WebSocket clients never see the HTTP 401, only a failed connection.
+    class Refused extends FakeSocket {
+      constructor() {
+        super();
+        setTimeout(() => this.dispatch("error"), 0);
+      }
+    }
+    async function* audio() {
+      yield pcmToBytes(tone(100));
+    }
+    const listen = async (status: number) => {
+      const { fn, calls } = fakeFetch(() => new Response("{}", { status }));
+      await using session = await createSession(deepgram({ apiKey: "bad", fetch: fn, WebSocket: Refused }));
+      try {
+        for await (const _ of session.listen(audio()));
+      } finally {
+        assert.equal(new URL(calls[0].url).pathname, "/v1/auth/token");
+      }
+    };
+    await assert.rejects(listen(401), { code: "auth", status: 401 });
+    await assert.rejects(listen(200), { code: "network" });
+  });
+
+  test("deepgramToken calls the grant endpoint with the API key", async () => {
+    const { fn, calls } = fakeFetch(() => Response.json({ access_token: "jwt", expires_in: 30 }));
+    assert.deepEqual(await deepgramToken({ apiKey: "server-key", ttlSeconds: 60, fetch: fn }), { accessToken: "jwt", expiresIn: 30 });
+    assert.equal(calls[0].url, "https://api.deepgram.com/v1/auth/grant");
+    assert.equal(calls[0].init.body, JSON.stringify({ ttl_seconds: 60 }));
+  });
+});
