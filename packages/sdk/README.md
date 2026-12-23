@@ -167,7 +167,7 @@ await conformance(myStt(), { audio: "./fixtures" }); // throws a readable report
 
 ## Status
 
-103 automated tests pass on Node and Bun. On 2026-12-23 the SDK was also run against real services and models, on one laptop (Ryzen 7 250 under WSL, slow internet connection), with recordings of human speech.
+106 automated tests pass on Node and Bun. On 2026-12-23 the SDK was also run against real services and models, on one laptop (Ryzen 7 250 under WSL, slow internet connection), with recordings of human speech.
 
 | Speech-to-text, 73 LibriSpeech clips | Word errors |
 | --- | --- |
@@ -191,7 +191,9 @@ Known limits:
 - Kokoro at q8 took about 1.2 s to generate each second of speech on that CPU, so longer replies have gaps between sentences.
 - In a browser without WebGPU, models run on the page's main thread. We have not measured it, but expect them to hold up interruptions there, as they did in Node before they got their own process. Use WebGPU or a cloud provider there.
 
-Not yet tested: a real microphone or live caller, a real Twilio call, on-device models in a browser, downloading models through `cacheDir` (the test models were fetched beforehand), Deepgram browser tokens, Cloudflare Workers, and `connectAudioSocket` end to end.
+`npm run talk` in the repository root opens a page for talking to it. We tested that page in Chrome with recordings in place of a microphone: Deepgram replies started after 2.5 to 3.1 s with a language model answering, and offline ones after 6 to 11 s, because the browser and the models share one processor.
+
+Not yet tested: a real microphone or live caller, a real Twilio call, on-device models in a browser, downloading models through `cacheDir` (the test models were fetched beforehand), Deepgram browser tokens, and Cloudflare Workers.
 
 Not built yet: an OpenAI Realtime adapter, semantic turn detection, OpenTelemetry export, more cloud providers, LiveKit and React Native.
 

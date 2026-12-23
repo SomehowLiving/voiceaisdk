@@ -275,6 +275,7 @@ const silero: DocPage = {
     ),
     h2("Good to know"),
     ul(
+      "The model's memory is cleared after a second of silence. Without that it drifts in long calls, and starts to notice speech late or not at all.",
       "The model downloads from a pinned address on the jsDelivr CDN. Pass `model` with a path, URL or bytes to host it yourself.",
       "Set `vad: false` in the session options to let a streaming provider such as Deepgram decide where turns end.",
       "`device.energy()` is the built-in detector as a provider, for the end of a fallback list.",

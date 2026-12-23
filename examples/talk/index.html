@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Talk to the SDK</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./client.ts"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Talk to the SDK</h1>
+        <p id="state" role="status">Pick a setup, then start.</p>
+      </header>
+
+      <form id="setup">
+        <fieldset>
+          <legend>Where speech runs</legend>
+          <label><input type="radio" name="where" value="cloud" /><span><b>Cloud</b><small id="cloud-note">Deepgram listens and speaks</small></span></label>
+          <label><input type="radio" name="where" value="local" /><span><b>This computer</b><small id="local-note">Moonshine listens, Kokoro speaks</small></span></label>
+        </fieldset>
+        <fieldset>
+          <legend>Who answers</legend>
+          <label><input type="radio" name="answers" value="model" /><span><b>A language model</b><small id="model-note"></small></span></label>
+          <label><input type="radio" name="answers" value="repeat" /><span><b>An echo</b><small>Repeats what you say</small></span></label>
+        </fieldset>
+      </form>
+
+      <div id="controls">
+        <button id="call" type="button">Start talking</button>
+        <button id="mute" type="button" hidden aria-pressed="false">Mute</button>
+        <div id="level" aria-hidden="true"><i></i></div>
+        <p id="hint">Use headphones if you can. Talk over the reply to interrupt it.</p>
+      </div>
+
+      <section id="talk" aria-label="Conversation" aria-live="polite"></section>
+
+      <footer id="stages" hidden></footer>
+    </main>
+  </body>
+</html>

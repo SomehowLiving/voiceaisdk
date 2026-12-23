@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test:sdk": "npm test -w voiceai-sdk",
+    "talk": "node scripts/talk.mjs",
     "check:docs": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-docs.mjs"
   },
   "dependencies": {

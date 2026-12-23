@@ -196,6 +196,7 @@ const benchmarks: DocPage = {
       ],
     ),
     p("One or two short conversations each, played to the SDK from recordings. The first row includes the 0.7 seconds of silence that ends a turn. No language model was involved, so yours will add to it."),
+    p("We also tried the `npm run talk` page in Chrome on the same laptop, with a language model answering. Deepgram replies started after 2.5 to 3.1 seconds. Offline replies took 6 to 11, because the browser and the models share one processor."),
     h2("Speed on the CPU"),
     table(
       ["Model", "Work per second of audio"],
@@ -214,7 +215,8 @@ const benchmarks: DocPage = {
         ["Built-in", "64 of 73", "52 of 73"],
       ],
     ),
-    p("Neither missed a recording entirely."),
+    p("Neither missed a recording entirely. These recordings were scored one at a time."),
+    p("A call is one long stream, and there Silero used to drift: across 27 recordings with pauses in between, it missed 2 and noticed others up to 0.7 seconds late. The SDK now clears the model's memory after a second of silence. In the same test it then missed none, and was at most 0.15 seconds late."),
     h2("The machine"),
     p("AMD Ryzen 7 250, 8 virtual cores and 17 GB of memory under WSL2, Node 24."),
     h2("Measure your own"),
@@ -284,6 +286,7 @@ const roadmap: DocPage = {
     p("These have automated tests, but have not been used for real yet:"),
     ul(
       "A live phone call through Twilio.",
+      "A person at a real microphone. We tested the browser connection with recordings in its place.",
       "On-device models inside a browser.",
       "Deepgram access tokens for browsers.",
       "Cloudflare Workers and Deno.",

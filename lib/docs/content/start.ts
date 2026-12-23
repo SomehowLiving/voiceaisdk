@@ -192,6 +192,11 @@ const quickstart: DocPage = {
       // Later: await call.close();
     `),
     p("Each time you stop talking, the session answers. When the page closes the socket, `converse` resolves and the session closes."),
+    h2("Or try a finished one"),
+    p("The repository has a page you can talk to, with cloud or local speech and a language model if you have a key. It shows what was heard when you interrupt, and where the time goes. It needs [Bun](https://bun.sh)."),
+    sh(`
+      npm run talk
+    `),
     h2("Next steps"),
     ul(
       "[Give your agent a voice](/docs/guides/give-your-agent-a-voice): put a language model in the middle.",

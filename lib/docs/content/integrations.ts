@@ -231,7 +231,7 @@ const browser: DocPage = {
         ["`sampleRate`, `protocols`", "`connectAudioSocket` only: the server's sample rate, and WebSocket subprotocols."],
       ],
     ),
-    note(undefined, "Audio capture and playback are tested in Chrome. Running the models inside a page is not. Without WebGPU, expect them to hold up interruptions, because they share the page's main thread."),
+    note(undefined, "The connection to a server is tested in Chrome, with recordings in place of a microphone. Running the models inside a page is not tested. Without WebGPU, expect them to hold up interruptions, because they share the page's main thread."),
   ],
 };
 

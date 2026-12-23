@@ -9,6 +9,7 @@ This is a developer preview. The package is not on npm, and `voiceai-sdk` is a w
 | Path | What it is |
 | --- | --- |
 | [packages/sdk](packages/sdk) | The SDK. Its [README](packages/sdk/README.md) covers usage, test results and limits |
+| [examples/talk](examples/talk) | A page for talking to the SDK in your browser |
 | `app`, `components`, `lib` | The site: homepage, docs and blog, built with Next.js |
 | [research](research) | The survey of existing voice SDKs behind the design |
 
@@ -17,6 +18,7 @@ This is a developer preview. The package is not on npm, and `voiceai-sdk` is a w
 ```bash
 npm install
 npm run dev           # the site, on http://localhost:3000
+npm run talk          # talk to the SDK, on http://localhost:4010 (needs Bun)
 npm run test:sdk      # the SDK's tests
 npm run check:docs    # compile every docs sample against the SDK, and check links
 npm run lint

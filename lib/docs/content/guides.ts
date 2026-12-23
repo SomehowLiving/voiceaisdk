@@ -196,6 +196,7 @@ const offline: DocPage = {
         ["Moonshine word errors", "7.7%"],
       ],
     ),
+    p("With a browser running on the same laptop, replies took 6 to 11 seconds."),
     p("Kokoro is the slow part. Keep replies to a sentence or two, or let the cloud speak and keep the listening local."),
     warn(undefined, "One conversation keeps a laptop CPU busy. Test how many calls your server can hold before you rely on this."),
     h2("Next steps"),
