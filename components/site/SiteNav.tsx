@@ -1,7 +1,7 @@
 import Link from "next/link";
 import s from "./site.module.css";
 import { BrandMark, GithubIcon } from "./icons";
-import { GITHUB_URL, ROUTES, SECURITY_URL, SITE_NAME } from "@/lib/site";
+import { GITHUB_URL, ROUTES, SITE_NAME } from "@/lib/site";
 
 export function SiteNav({ active }: { active?: "blog" }) {
   return (
@@ -21,9 +21,7 @@ export function SiteNav({ active }: { active?: "blog" }) {
             <Link href={ROUTES.blog} aria-current={active === "blog" ? "page" : undefined}>
               Blog
             </Link>
-            <a href={SECURITY_URL} target="_blank" rel="noopener noreferrer">
-              Security
-            </a>
+            <Link href={ROUTES.security}>Security</Link>
           </div>
           <a href={GITHUB_URL} className={s.navGithub} target="_blank" rel="noopener noreferrer">
             <GithubIcon />

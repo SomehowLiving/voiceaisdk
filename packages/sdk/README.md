@@ -167,7 +167,7 @@ await conformance(myStt(), { audio: "./fixtures" }); // throws a readable report
 
 ## Status
 
-101 automated tests pass on Node and Bun. On 2026-12-23 the SDK was also run against real services and models, on one laptop (Ryzen 7 250 under WSL, slow internet connection), with recordings of human speech.
+103 automated tests pass on Node and Bun. On 2026-12-23 the SDK was also run against real services and models, on one laptop (Ryzen 7 250 under WSL, slow internet connection), with recordings of human speech.
 
 | Speech-to-text, 73 LibriSpeech clips | Word errors |
 | --- | --- |
@@ -181,6 +181,8 @@ All 73 clips are the same speaker reading aloud, so expect different numbers on 
 | --- | --- | --- |
 | End of speech to start of reply | 2.6 to 3.6 s | 4.1 to 5.1 s |
 | Caller interrupts to reply stops | 0.5 s | 0.6 s |
+
+Every built-in provider passes the conformance suite against the real service or model.
 
 Each column is one or two short conversations. Reply times include the 0.7 s of silence that ends a turn, and exclude any LLM. Silero kept 67 of the 73 clips as a single turn and missed none (65 with added noise); the built-in level detector managed 64, and 52 with noise.
 

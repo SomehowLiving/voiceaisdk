@@ -65,11 +65,11 @@ function phone(pen: Pen, x: number, y: number, color: string) {
 /* ---------- Swap: the same code routed to a different provider ---------- */
 
 const SWAP_PROVIDERS = [
-  { id: "openai", name: "OpenAI Realtime", color: "#f5f5f5" },
   { id: "deepgram", name: "Deepgram", color: "#13ef93" },
-  { id: "cartesia", name: "Cartesia", color: "#7b8cff" },
-  { id: "aws", name: "AWS", color: "#ff9900" },
-  { id: "gladia", name: "Gladia", color: "#ff4fb8" },
+  { id: "moonshine", name: "Moonshine", color: "#5b8cff" },
+  { id: "whisper", name: "Whisper", color: "#e8a33c" },
+  { id: "kokoro", name: "Kokoro", color: "#f5f5f5" },
+  { id: "mock", name: "Mock", color: "#2ed3c6" },
 ];
 
 const SWAP_PATHS = SWAP_PROVIDERS.map((_, i) => {
@@ -129,7 +129,7 @@ export function SwapDiagram() {
       draw={drawSwap}
       stillAt={1.9}
       step={(t) => (Math.floor(t / 2.8) % SWAP_PROVIDERS.length) * 2 + +(t % 2.8 >= 1.3)}
-      label="The same code, sent by a switch to OpenAI Realtime, Deepgram, Cartesia, AWS or Gladia in turn."
+      label="The same code, sent by a switch to Deepgram, Moonshine, Whisper, Kokoro or Mock in turn."
       overlay={(state) => (
         <>
           <Tag x={39} y={12} cols={240} rows={80}>

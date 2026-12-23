@@ -12,7 +12,7 @@ export function Closing({ command }: { command: string }) {
       <DotMatrix paint={closingPaint} dots={DOTS} fps={15} stillAt={2} className={s.closingCanvas} />
       <div className={s.closingText}>
         <h2 id="closing-title" className={h.title}>
-          Start in one install.
+          Start from the source.
         </h2>
         <CopyCommand command={command} />
         <HeroActions />

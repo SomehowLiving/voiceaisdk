@@ -5,9 +5,9 @@ import { GeistPixelSquare } from "geist/font/pixel";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "VoiceAI SDK: TypeScript API for OpenAI, Deepgram, ElevenLabs",
+  title: "VoiceAI SDK: voice agents in TypeScript, local or cloud",
   description:
-    "Voice for your agents and your users. Transcribe speech, speak replies, and stream audio on OpenAI, Deepgram, ElevenLabs, Cartesia, and more from one TypeScript SDK.",
+    "Give your agent a voice. Run speech-to-text and text-to-speech on the device, on your server, or in the cloud, from one TypeScript SDK.",
   applicationName: "VoiceAI SDK",
   keywords: [
     "TypeScript voice SDK",
@@ -15,16 +15,16 @@ export const metadata: Metadata = {
     "speech-to-text",
     "text-to-speech",
     "real-time audio",
-    "OpenAI Realtime",
     "Deepgram",
-    "ElevenLabs",
-    "Cartesia",
+    "Whisper",
+    "Moonshine",
+    "Kokoro",
   ],
   category: "developer tools",
   icons: { icon: "/icon.svg" },
   openGraph: {
     title: "VoiceAI SDK",
-    description: "Voice for your agents and your users. Any provider, one line.",
+    description: "Give your agent a voice, local or cloud.",
     siteName: "VoiceAI SDK",
   },
 };

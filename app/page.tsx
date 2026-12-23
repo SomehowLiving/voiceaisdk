@@ -34,15 +34,15 @@ export default function Home() {
         <section className={h.hero} aria-labelledby="hero-title">
           <Link className={h.intro} href={ROUTES.docs}>
             <span className={h.introDot} aria-hidden="true" />
-            Introducing VoiceAI SDK 1.0
+            VoiceAI SDK developer preview
             <ArrowIcon />
           </Link>
           <h1 id="hero-title" className={h.display}>
             Give your agent a voice.
           </h1>
           <p className={h.heroLede}>
-            Add real-time voice to your app with one import. Transcripts, voices, and audio across 12 cloud
-            providers, Whisper, Piper, and Mock.
+            Add real-time voice to your app with one session. Run each stage on the device, on your server, or in
+            the cloud, and fall back when one fails.
           </p>
           <HeroActions />
         </section>
@@ -51,13 +51,13 @@ export default function Home() {
           <div className={h.step}>
             <p className={h.eyebrow}>Install</p>
             <code className={h.chip}>
-              <span className={h.kw}>bun</span>
+              <span className={h.kw}>npm</span>
               <span className={h.plain}> </span>
-              <span className={h.kw}>add</span>
-              <span className={h.plain}> </span>
+              <span className={h.kw}>pack</span>
+              <span className={h.plain}> -w </span>
               <span className={h.str}>voiceai-sdk</span>
             </code>
-            <p className={h.note}>One package, every adapter included</p>
+            <p className={h.note}>Built from source, not on npm yet</p>
           </div>
           <div className={h.step}>
             <p className={h.eyebrow}>Create</p>
@@ -72,7 +72,7 @@ export default function Home() {
               <span className={h.plain}> </span>
               <span className={h.fn}>createSession</span>
               <span className={h.punct}>(</span>
-              <span className={h.fn}>openai</span>
+              <span className={h.fn}>deepgram</span>
               <span className={h.punct}>(</span>
               <span className={h.punct}>)</span>
               <span className={h.punct}>)</span>
@@ -100,8 +100,8 @@ export default function Home() {
               Local, cloud, or in-memory.
             </h2>
             <p className={h.lede}>
-              Develop on your machine with Whisper and Piper, test with scripted audio, ship to OpenAI,
-              Deepgram, ElevenLabs, Cartesia, AssemblyAI and more. The API stays the same.{" "}
+              Test with scripted audio, run Whisper, Moonshine and Kokoro on your own machine, or send audio to
+              Deepgram. The API stays the same.{" "}
               <Link href="/docs/reference/benchmarks">See how they benchmark</Link>.
             </p>
           </div>
@@ -126,18 +126,18 @@ export default function Home() {
             <div className={h.featureHead}>
               <h3>Transcribe speech</h3>
               <p>
-                Streaming speech-to-text with partial and final transcripts, word timings and timeouts. Silence
-                comes back as ok: false, not a throw.
+                Follow live audio with partial and final transcripts, or hand over a recording. Silence comes back
+                as ok: false, not a throw.
               </p>
             </div>
             <TranscribeDiagram />
           </div>
           <div className={h.feature}>
             <div className={h.featureHead}>
-              <h3>Speak in any voice</h3>
+              <h3>Speak as you write</h3>
               <p>
-                Stream text-to-speech in the voices your provider offers. Audio starts playing before the reply
-                is finished.
+                Pass a string or a model&apos;s live output. Speech starts with the first sentence, before the
+                reply is finished.
               </p>
             </div>
             <SpeakDiagram />
@@ -146,8 +146,8 @@ export default function Home() {
             <div className={h.featureHead}>
               <h3>Control the conversation</h3>
               <p>
-                Connect, reconnect by id, let callers interrupt, pause or end a session. Each adapter declares
-                what it supports.
+                Callers can interrupt. The reply stops, and the history keeps only what they heard, so your agent
+                knows where it was cut off.
               </p>
             </div>
             <ConversationDiagram />
@@ -174,7 +174,7 @@ export default function Home() {
               </li>
               <li>
                 <Check />
-                Scripted audio, transcripts and voices, all in memory
+                Scripted conversations, interruptions and failures
               </li>
             </ul>
           </div>

@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:sdk": "npm test -w voiceai-sdk"
+    "test:sdk": "npm test -w voiceai-sdk",
+    "check:docs": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-docs.mjs"
   },
   "dependencies": {
     "geist": "^1.9.2",
