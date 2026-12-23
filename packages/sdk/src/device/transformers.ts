@@ -83,6 +83,7 @@ function speechModel(name: string, defaults: { model: string; languages?: string
         return true;
       },
       async transcribe(audio, ctx) {
+        ctx.signal.throwIfAborted();
         const options = defaults.multilingual && ctx.language ? { language: ctx.language, task: "transcribe" } : {};
         const texts: string[] = [];
         // The models drop whatever comes after their window without an error, so longer audio goes in pieces.

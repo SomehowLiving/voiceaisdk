@@ -180,7 +180,7 @@ export async function conformance(provider: Provider, options: ConformanceOption
     await model.close?.();
   });
 
-  await check("works inside a session", true, async () => {
+  await check("works inside a session", stt || !!provider.speak, async () => {
     await using session = await createSession(provider);
     if (provider.speak) {
       const spoken = await session.speak("Testing.");

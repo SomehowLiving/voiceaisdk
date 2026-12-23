@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { device, type TransformersModule } from "../src/device/index.ts";
 import { createProvider } from "../src/provider/index.ts";
 import { ConformanceError, conformance, wordDistance } from "../src/provider/testing.ts";
 import { mock } from "../src/providers/mock.ts";
@@ -48,6 +49,17 @@ describe("conformance()", () => {
       skip: ["listen yields well-formed events and ends with the input"],
     });
     assert.equal(report.ok, true);
+  });
+
+  test("a provider that only detects speech can pass", async () => {
+    const report = await conformance(device.energy());
+    assert.equal(report.ok, true);
+    assert.equal(report.results.find((r) => r.name.startsWith("vad"))?.status, "passed");
+  });
+
+  test("a local speech model passes with a stub engine", async () => {
+    const load = async () => ({ pipeline: async () => async () => ({ text: "hello" }) }) as unknown as TransformersModule;
+    assert.equal((await conformance(device.whisper({ load }))).ok, true);
   });
 
   test("wordDistance ignores case and punctuation", () => {
