@@ -251,6 +251,25 @@ describe("lifecycle and registry", () => {
 });
 
 describe("SentenceChunker", () => {
+  test("a comma near the start does not stop the first piece from ending at a later one", () => {
+    const chunker = new SentenceChunker();
+    assert.deepEqual(chunker.push("Well, the museum opens at nine, and closes at"), ["Well, the museum opens at nine,"]);
+    assert.deepEqual(chunker.push(" six, except on Monday"), [], "only the first piece may end early");
+  });
+
+  test("does not break after titles, initials and common abbreviations", () => {
+    const split = (text: string) => {
+      const chunker = new SentenceChunker();
+      const rest = chunker.push(text);
+      const last = chunker.flush();
+      return last ? [...rest, last] : rest;
+    };
+    assert.deepEqual(split("Ask Mr. Quilter. He knows Dr. J. Smith."), ["Ask Mr. Quilter.", "He knows Dr. J. Smith."]);
+    assert.deepEqual(split("So do I. Really."), ["So do I.", "Really."]);
+    assert.deepEqual(split("I bought milk, bread, e.g. rye. Fine."), ["I bought milk, bread, e.g. rye.", "Fine."]);
+    assert.deepEqual(split("Meet me at 5 p.m. Bring a coat."), ["Meet me at 5 p.m.", "Bring a coat."]);
+  });
+
   test("splits at sentence ends and keeps decimals together", () => {
     const chunker = new SentenceChunker();
     assert.deepEqual(chunker.push("It costs 3.50 dollars. "), ["It costs 3.50 dollars."]);

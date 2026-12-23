@@ -1,3 +1,6 @@
+/** Titles, a few common abbreviations, and initials such as "J.". "I." is left out because it can end a sentence. */
+const ABBREVIATION = /(?:^|[\s("'])(?:Mr|Mrs|Ms|Dr|Prof|St|Sr|Jr|vs|e\.g|i\.e|[A-HJ-Z])\.$/;
+
 /**
  * Splits streaming text (for example LLM tokens) into pieces that are worth sending to TTS on their own.
  * A piece ends at a sentence boundary, or at a comma or space once it grows long, so speech can start
@@ -40,19 +43,20 @@ export class SentenceChunker {
 
   #findCut(): number {
     const text = this.#buffer;
-    // A sentence end followed by whitespace. Abbreviations like "e.g. " can split early; that only
-    // changes where synthesis restarts, not what is said.
+    // A sentence end followed by whitespace, except after a title or an initial: "Mr. " spoken on its own
+    // leaves an audible gap before the name.
     const sentence = /[.!?…。！？]["')\]]*\s+|\n+/g;
     let match: RegExpExecArray | null;
     while ((match = sentence.exec(text))) {
       const end = match.index + match[0].length;
       // Very short first pieces ("Hi.") are fine to send on their own; they get audio out sooner.
-      if (end > 1) return end;
+      if (end > 1 && !ABBREVIATION.test(text.slice(0, match.index + 1))) return end;
     }
     // The first piece of a reply may end at a comma, to get audio started.
     if (this.#emitted === 0 && text.length >= this.#firstMin) {
-      const comma = text.search(/[,;:—–]\s/);
-      if (comma >= this.#firstMin - 1) return comma + 2;
+      const from = this.#firstMin - 1;
+      const comma = text.slice(from).search(/[,;:—–]\s/);
+      if (comma >= 0) return from + comma + 2;
     }
     if (text.length >= this.#softMax) {
       const window = text.slice(0, this.#softMax);

@@ -226,13 +226,14 @@ export interface AudioSocket {
  */
 export async function connectAudioSocket(url: string | URL, options: AudioSocketOptions = {}): Promise<AudioSocket> {
   const serverRate = options.sampleRate ?? 16000;
+  // Microphone first: the server starts a session as soon as the socket opens, and may speak right away.
+  const engine = await startEngine(options);
   const socket = new WebSocket(url, options.protocols);
   socket.binaryType = "arraybuffer";
-  await new Promise<void>((resolve, reject) => {
+  const opened = new Promise<void>((resolve, reject) => {
     socket.addEventListener("open", () => resolve(), { once: true });
     socket.addEventListener("error", () => reject(new Error(`Could not connect to ${String(url)}`)), { once: true });
   });
-  const engine = await startEngine(options);
   const rate = engine.context.sampleRate;
   const up = new Resampler(rate, serverRate);
   const down = new Resampler(serverRate, rate);
@@ -299,6 +300,7 @@ export async function connectAudioSocket(url: string | URL, options: AudioSocket
 
   const closed = new Promise<void>((resolve) => socket.addEventListener("close", () => resolve(), { once: true }));
   void closed.then(() => stopEngine(engine)).catch(() => {});
+  await opened; // a failed connection also fires "close", which releases the microphone
 
   return {
     socket,

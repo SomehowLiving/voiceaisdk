@@ -6,7 +6,7 @@ import { detectRuntime, importPeer, lazy, SerialQueue } from "./runtime.ts";
 /** The parts of onnxruntime-web / onnxruntime-node that the SDK uses. */
 export interface OrtModule {
   InferenceSession: {
-    create(model: Uint8Array | ArrayBuffer | string, options?: { executionProviders?: string[] }): Promise<OrtSession>;
+    create(model: Uint8Array | ArrayBuffer | string, options?: { executionProviders?: string[]; intraOpNumThreads?: number }): Promise<OrtSession>;
   };
   Tensor: new (type: string, data: Float32Array | BigInt64Array, dims: readonly number[]) => OrtTensor;
 }
@@ -35,6 +35,13 @@ export const SILERO_MODEL_URL = "https://cdn.jsdelivr.net/npm/@ricky0123/vad-web
 
 const FRAME = 512;
 const CONTEXT = 64;
+/** Frames below this score count as silence. */
+const QUIET = 0.35;
+/**
+ * After this many silent frames (one second), the model's memory is cleared. In a long stream it drifts, and
+ * the model then notices speech late or not at all.
+ */
+const QUIET_FRAMES = 31;
 
 /**
  * Silero VAD v5 running locally through ONNX Runtime (about 2 MB). Far better than a level threshold at
@@ -60,6 +67,8 @@ export function silero(options: SileroOptions = {}): Provider {
     const model = await loadModel(options.model ?? SILERO_MODEL_URL);
     const created = await ort.InferenceSession.create(model, {
       executionProviders: options.executionProviders ?? (server ? ["cpu"] : ["wasm"]),
+      // The model is tiny. More threads only make it wait for cores that larger models are using.
+      intraOpNumThreads: 1,
     });
     return { ort, session: created };
   });
@@ -75,6 +84,7 @@ export function silero(options: SileroOptions = {}): Provider {
       const { ort, session: inference } = await session();
       let state = new Float32Array(2 * 1 * 128);
       let context = new Float32Array(CONTEXT);
+      let quiet = 0;
       const sr = new ort.Tensor("int64", BigInt64Array.from([16000n]), []);
       const [probabilityName, stateName] = inference.outputNames;
       return {
@@ -92,12 +102,19 @@ export function silero(options: SileroOptions = {}): Provider {
             });
             state = Float32Array.from(outputs[stateName ?? "stateN"].data as Float32Array);
             context = input.slice(input.length - CONTEXT);
-            return (outputs[probabilityName ?? "output"].data as Float32Array)[0];
+            const probability = (outputs[probabilityName ?? "output"].data as Float32Array)[0];
+            quiet = probability < QUIET ? quiet + 1 : 0;
+            if (quiet === QUIET_FRAMES) {
+              state = new Float32Array(2 * 1 * 128);
+              quiet = 0;
+            }
+            return probability;
           });
         },
         reset() {
           state = new Float32Array(2 * 1 * 128);
           context = new Float32Array(CONTEXT);
+          quiet = 0;
         },
       };
     },

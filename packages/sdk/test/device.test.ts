@@ -56,7 +56,7 @@ describe("device.silero", () => {
     assert.equal(await model.process(first), Math.fround(0.9));
     assert.equal(await model.process(second), Math.fround(0.02));
 
-    assert.deepEqual(created()?.options, { executionProviders: ["cpu"] });
+    assert.deepEqual(created()?.options, { executionProviders: ["cpu"], intraOpNumThreads: 1 });
     assert.deepEqual(feeds[0].input.dims, [1, 576]);
     assert.deepEqual(feeds[0].state.dims, [2, 1, 128]);
     assert.deepEqual(feeds[0].sr.dims, []);
@@ -69,6 +69,18 @@ describe("device.silero", () => {
     model.reset();
     await model.process(second);
     assert.ok((feeds[2].state.data as Float32Array).every((s) => s === 0), "reset clears the state");
+  });
+
+  test("clears the model's memory after a second of silence, but not while someone talks", async () => {
+    const { ort, feeds } = fakeOrt();
+    const model = await device.silero({ load: async () => ort, model: new Uint8Array(1) }).vad!({ signal: new AbortController().signal });
+    const cleared = () => feeds.map((feed, i) => ((feed.state.data as Float32Array).every((s) => s === 0) ? i : -1)).filter((i) => i >= 0);
+    const speech = new Float32Array(512).fill(0.5);
+    const quiet = new Float32Array(512).fill(0.01);
+    for (let i = 0; i < 40; i++) await model.process(speech);
+    assert.deepEqual(cleared(), [0], "only the first frame starts from nothing");
+    for (let i = 0; i < 70; i++) await model.process(quiet);
+    assert.deepEqual(cleared(), [0, 71, 102], "31 frames are one second");
   });
 
   test("drives turn detection in a session", async () => {
