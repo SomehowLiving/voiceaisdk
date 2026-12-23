@@ -1,7 +1,7 @@
 import Link from "next/link";
 import s from "./site.module.css";
 import { ArrowIcon, BrandMark } from "./icons";
-import { GITHUB_URL, NPM_URL, RELEASES_URL, ROUTES, SECURITY_URL, SITE_NAME } from "@/lib/site";
+import { GITHUB_URL, ROUTES, SITE_NAME } from "@/lib/site";
 
 // 5x7 pixel glyphs for the footer wordmark.
 const GLYPHS: Record<string, string[]> = {
@@ -39,15 +39,15 @@ export function SiteFooter() {
             <span>{SITE_NAME}</span>
           </Link>
           <p>
-            A TypeScript SDK for voice agents on OpenAI, Deepgram, ElevenLabs, Cartesia, AssemblyAI,
-            Google, Azure, AWS, Gladia, Speechmatics, and Rime. MIT licensed, built in the open.
+            A TypeScript SDK for voice agents that run on the device, on your server, or in the cloud. A
+            developer preview, built in the open.
           </p>
         </div>
         <div className={s.footerCol}>
           <p className={s.eyebrow}>Docs</p>
           <Link href={ROUTES.quickstart}>Quickstart</Link>
           <Link href={ROUTES.providers}>Providers</Link>
-          <Link href={ROUTES.integrations}>Integrations</Link>
+          <Link href={ROUTES.integrations}>Connect audio</Link>
         </div>
         <div className={s.footerCol}>
           <p className={s.eyebrow}>Project</p>
@@ -55,12 +55,8 @@ export function SiteFooter() {
             GitHub
           </a>
           <Link href={ROUTES.blog}>Blog</Link>
-          <a href={SECURITY_URL} target="_blank" rel="noopener noreferrer">
-            Security
-          </a>
-          <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer">
-            Releases
-          </a>
+          <Link href={ROUTES.security}>Security</Link>
+          <Link href={ROUTES.roadmap}>Not built yet</Link>
         </div>
       </div>
       <div className={s.footerRow}>
@@ -68,10 +64,10 @@ export function SiteFooter() {
           GitHub
           <ArrowIcon />
         </a>
-        <a href={NPM_URL} target="_blank" rel="noopener noreferrer">
-          npm
+        <Link href={ROUTES.benchmarks}>
+          Benchmarks
           <ArrowIcon />
-        </a>
+        </Link>
         <Link href={ROUTES.docs}>
           Docs
           <ArrowIcon />
@@ -80,7 +76,7 @@ export function SiteFooter() {
       <Wordmark text="VOICEAI" />
       <div className={s.footerBase}>
         <span>2026 VoiceAI SDK</span>
-        <span>MIT License</span>
+        <span>Developer preview</span>
       </div>
     </footer>
   );

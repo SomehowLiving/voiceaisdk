@@ -1,150 +1,65 @@
-import { type DocPage, cards, h2, install, note, p, providerTabs, sh, table, tip, ts, ul, warn } from "../blocks";
+import { type DocPage, cards, code, h2, note, p, sh, table, tip, ts, ul, warn } from "../blocks";
 
 const overview: DocPage = {
   slug: "",
   title: "Overview",
   description:
-    "One TypeScript API for voice agents on OpenAI Realtime, Deepgram, ElevenLabs, Cartesia, and 8 more providers.",
+    "One TypeScript API for voice agents. Each stage of the conversation can run on the user's device, on your server, or in the cloud.",
   metaTitle: "VoiceAI SDK",
   blocks: [
     note(
       "Developer preview",
-      "These docs describe the planned 1.0 API. Adapters, capabilities and examples are placeholders while the SDK is in preview. [Upgrade from 0.2](/docs/upgrade-from-0-2) lists what changes.",
+      "The SDK works and is tested, but it is not on npm yet and the API can still change. `voiceai-sdk` is a working name. [What is not built yet](/docs/reference/roadmap) lists the gaps.",
     ),
     p(
-      "VoiceAI SDK gives your code a voice session: a connection that turns speech into text, text into speech, and keeps a conversation going in real time. You use the same TypeScript API whether the audio is processed by Whisper on your laptop or by a cloud provider.",
+      "VoiceAI SDK gives your code a voice session. A session turns speech into text, turns text into speech, and runs the back-and-forth of a spoken conversation, including the caller talking over the reply.",
     ),
     p(
-      "This is the MIT-licensed `voiceai-sdk` package on npm. It ships 11 cloud provider adapters plus Local (Whisper and Piper) and Mock. [Install](/docs/getting-started/installation) lists which providers need an extra package.",
-    ),
-    p(
-      "It is for two kinds of app. One gives an AI agent a voice: the model listens to a caller, answers, and can be interrupted. The other processes audio your users record, such as meeting notes or voice messages. Both need speech-to-text and text-to-speech you can swap without rewriting.",
+      "A conversation has three stages: noticing that someone is speaking, turning speech into text, and turning the answer into speech. You choose where each one runs, and you can list fallbacks. If the cloud is unreachable, the session moves to the next choice and tells you.",
     ),
     ts(`
       import { createSession } from "voiceai-sdk";
-      import { local } from "voiceai-sdk/local";
+      import { deepgram } from "voiceai-sdk/deepgram";
+      import { device } from "voiceai-sdk/device";
 
-      await using session = await createSession(local());
+      await using session = await createSession({
+        vad: device.silero(), // always local
+        stt: [deepgram(), device.moonshine()], // cloud first, then local
+        tts: [deepgram(), device.kokoro()],
+      });
 
-      const result = await session.transcribe(await Bun.file("hello.wav").bytes());
-      console.log(result.text);
+      const { audio } = await session.speak("Your table is booked for eight.");
+      console.log(audio.length, session.placement.tts?.provider);
     `),
-    p(
-      "That opens a session, transcribes one file, prints the text, and closes the session when the block ends. Swap `local()` for `openai()`, `deepgram()`, or `azure()` and nothing else changes.",
-    ),
     h2("Start here"),
     cards(2, [
-      {
-        title: "Install",
-        text: "Add the package, and a provider's SDK for the few providers that need one.",
-        href: "/docs/getting-started/installation",
-        icon: "package",
-      },
-      {
-        title: "Quickstart",
-        text: "Run your first session in memory with no account, then on your machine.",
-        href: "/docs/getting-started/quickstart",
-        icon: "rocket",
-      },
-      {
-        title: "Choose a provider",
-        text: "Pick where speech is processed, based on what your app needs.",
-        href: "/docs/getting-started/choose-a-provider",
-        icon: "route",
-      },
-      {
-        title: "Compare providers",
-        text: "See which features each provider supports, side by side.",
-        href: "/docs/providers",
-        icon: "table",
-      },
+      { title: "Install", text: "Build the package from source and add it to your project.", href: "/docs/getting-started/installation", icon: "package" },
+      { title: "Quickstart", text: "Run a session in memory with no account, then with real speech.", href: "/docs/getting-started/quickstart", icon: "rocket" },
+      { title: "Choose where speech runs", text: "Device, server or cloud, and what each one costs you.", href: "/docs/getting-started/choose-a-provider", icon: "route" },
+      { title: "Compare providers", text: "What each provider can do, side by side.", href: "/docs/providers", icon: "table" },
     ]),
     h2("What you can build"),
     cards(2, [
-      {
-        title: "Give your agent a voice",
-        text: "Connect a model to a voice session so it can listen, answer and be interrupted.",
-        href: "/docs/guides/give-your-agent-a-voice",
-        icon: "bot",
-      },
-      {
-        title: "Build a phone agent",
-        text: "Answer a phone call over Twilio and hold a conversation on it.",
-        href: "/docs/guides/build-a-phone-agent",
-        icon: "phone",
-      },
-      {
-        title: "One session per caller",
-        text: "Give each caller a session that is still there when they reconnect.",
-        href: "/docs/guides/per-caller-sessions",
-        icon: "users",
-      },
-      {
-        title: "Interruptions and barge-in",
-        text: "Stop speaking when the caller talks, and pick up where it makes sense.",
-        href: "/docs/guides/interruptions",
-        icon: "audio-lines",
-      },
+      { title: "Give your agent a voice", text: "Connect a language model to a session so it can listen, answer and be interrupted.", href: "/docs/guides/give-your-agent-a-voice", icon: "bot" },
+      { title: "Build a phone agent", text: "Answer a phone call over Twilio and hold a conversation on it.", href: "/docs/guides/build-a-phone-agent", icon: "phone" },
+      { title: "Run without the cloud", text: "Whisper, Moonshine, Kokoro and Silero on your own server, with the network off.", href: "/docs/guides/run-offline", icon: "hard-drive" },
+      { title: "Interruptions and barge-in", text: "Stop speaking when the caller talks, and remember what they heard.", href: "/docs/guides/interruptions", icon: "audio-lines" },
     ]),
     h2("Providers"),
     cards(3, [
-      { title: "Local", text: "Whisper and Piper on your machine. No account.", href: "/docs/providers/local", mark: "local" },
-      {
-        title: "OpenAI Realtime",
-        text: "Speech in, speech out, in one model.",
-        href: "/docs/providers/openai",
-        mark: "openai",
-      },
-      {
-        title: "Deepgram",
-        text: "Streaming transcripts with word timings and speakers.",
-        href: "/docs/providers/deepgram",
-        mark: "deepgram",
-      },
-      {
-        title: "ElevenLabs",
-        text: "Text-to-speech in a large library of voices.",
-        href: "/docs/providers/elevenlabs",
-        mark: "elevenlabs",
-      },
+      { title: "Deepgram", text: "Cloud speech-to-text and text-to-speech, both streaming.", href: "/docs/providers/deepgram", mark: "deepgram" },
+      { title: "Whisper and Moonshine", text: "Speech-to-text that runs on your own hardware.", href: "/docs/providers/whisper", mark: "whisper" },
+      { title: "Kokoro", text: "Text-to-speech that runs on your own hardware.", href: "/docs/providers/kokoro", mark: "kokoro" },
+      { title: "Silero", text: "Tells speech from noise, so turns start and end in the right place.", href: "/docs/providers/silero", mark: "silero" },
       { title: "Mock", text: "An in-process fake for unit tests.", href: "/docs/providers/mock", icon: "memory-stick" },
-      {
-        title: "Write a provider",
-        text: "Adapt any other speech service to the same API.",
-        href: "/docs/providers/custom",
-        icon: "plug",
-      },
+      { title: "Write a provider", text: "Adapt any other speech service to the same API.", href: "/docs/providers/custom", icon: "plug" },
     ]),
-    h2("Works with your stack"),
-    cards(2, [
-      { title: "AI SDK", text: "Voice tools for generateText and streamText.", href: "/docs/integrations/ai-sdk", mark: "ai-sdk" },
-      { title: "Mastra", text: "A tool map for a Mastra agent.", href: "/docs/integrations/mastra", mark: "mastra" },
-      {
-        title: "OpenAI Agents",
-        text: "A tool array for the OpenAI Agents SDK.",
-        href: "/docs/integrations/openai-agents",
-        mark: "openai-agents",
-      },
-      { title: "MCP", text: "An MCP server and the voiceai-sdk mcp CLI.", href: "/docs/integrations/mcp", icon: "plug" },
-      { title: "Twilio", text: "Phone calls over Twilio Media Streams.", href: "/docs/integrations/twilio", mark: "twilio" },
-      { title: "LiveKit", text: "Join a LiveKit room as a participant.", href: "/docs/integrations/livekit", mark: "livekit" },
-      {
-        title: "CLI",
-        text: "Check setup with doctor, transcribe files, and list voices.",
-        href: "/docs/reference/cli",
-        icon: "terminal",
-      },
-      { title: "All integrations", text: "Everything in one place.", href: "/docs/integrations", icon: "layout-grid" },
-    ]),
-    h2("How it differs"),
+    h2("How it behaves"),
     ul(
-      "**Your keys, no middleman.** The SDK calls each provider's API or SDK with your credentials. No audio passes through a VoiceAI server.",
-      "**It never quietly ignores an option.** If you ask a provider for diarization or a sample rate it can't deliver, `createSession` fails with `unsupported` instead of returning something different from what you asked for.",
-      "**Silence is a result.** A recognition that hears no speech comes back as `ok: false` with a reason. The SDK throws only when the session or the provider fails.",
-      "**Sessions come back.** Give a session a key and a caller who reconnects, on any server, gets the same one with its history.",
-    ),
-    p(
-      "The SDK does not store audio or transcripts. The provider you choose decides what is retained and for how long. See [Security](/docs/reference/security).",
+      "**Your keys, no middleman.** The SDK calls the provider with your credentials. No audio passes through a VoiceAI server.",
+      "**It never quietly ignores an option.** A voice, language or format a provider can't deliver fails with `unsupported`.",
+      "**Silence is a result.** Audio without speech resolves with `ok: false` and a reason. The SDK throws only when a provider or the session fails.",
+      "**It remembers what was heard, not what was sent.** When a caller interrupts, the history keeps only the part of the reply that played.",
     ),
   ],
 };
@@ -152,52 +67,61 @@ const overview: DocPage = {
 const installation: DocPage = {
   slug: "getting-started/installation",
   title: "Install",
-  description: "Add VoiceAI SDK to a Node or Bun project, and the vendor SDK for the three providers that need one.",
+  description: "Build the package from source, add it to a Node or Bun project, and install the extra packages that on-device models need.",
   blocks: [
     p(
-      "VoiceAI SDK is one package. Every provider adapter ships inside it under its own subpath, so `voiceai-sdk/deepgram` and `voiceai-sdk/elevenlabs` need nothing else installed.",
+      "The SDK is one package with no dependencies of its own. It is ESM only and needs Node 22 or later, or Bun. It also runs in browsers.",
     ),
-    h2("Install the package"),
-    install("voiceai-sdk"),
-    p(
-      "The package is ESM only and needs Node 22 or later, or Bun. The examples in these docs use `await using`, which Node runs natively from Node 24. On Node 22, run them with `npx tsx`.",
+    h2("Build the package"),
+    p("It is not on npm yet, so build a tarball from the repository and install that:"),
+    sh(`
+      git clone https://github.com/SomehowLiving/voiceaisdk
+      cd voiceaisdk
+      npm install
+      npm run build -w voiceai-sdk
+      npm pack -w voiceai-sdk --pack-destination ../your-app
+    `),
+    sh(`
+      cd ../your-app
+      npm install ./voiceai-sdk-0.1.0-dev.0.tgz
+    `),
+    warn(
+      "Don't install it by name",
+      "`npm install voiceai-sdk` will not give you this package. Until it is published, anything on npm under that name is someone else's.",
     ),
-    h2("Provider packages"),
-    p(
-      "Most adapters call the provider's HTTP or WebSocket API directly. Three wrap the vendor's own SDK, which you install next to `voiceai-sdk`:",
-    ),
+    h2("Packages for on-device models"),
+    p("Deepgram and the mock need nothing else. Models that run on your own hardware use optional packages, which the SDK loads only when you use them:"),
     table(
-      ["Provider", "Extra package", "Credentials"],
+      ["You use", "Install on a server", "Install in a browser app"],
       [
-        ["[Google Cloud](/docs/providers/google)", "`@google-cloud/speech`, `@google-cloud/text-to-speech`", "`GOOGLE_APPLICATION_CREDENTIALS`"],
-        ["[Azure Speech](/docs/providers/azure)", "`microsoft-cognitiveservices-speech-sdk`", "`AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`"],
-        ["[AWS](/docs/providers/aws)", "`@aws-sdk/client-transcribe-streaming`, `@aws-sdk/client-polly`", "AWS credentials, `AWS_REGION`"],
-        ["[Local](/docs/providers/local)", "None. Needs `whisper-cli` and `piper` on `PATH`", "None"],
-        ["Every other provider", "None", "One API key, such as `DEEPGRAM_API_KEY`"],
+        ["`device.silero()`", "`onnxruntime-node`", "`onnxruntime-web`"],
+        ["`device.whisper()`, `device.moonshine()`", "`@huggingface/transformers`", "`@huggingface/transformers`"],
+        ["`device.kokoro()`", "`kokoro-js`", "`kokoro-js`"],
       ],
     ),
-    p("For example, to use Azure Speech:"),
-    install("voiceai-sdk", "microsoft-cognitiveservices-speech-sdk"),
-    h2("Set your keys"),
-    p(
-      "Each adapter reads its key from the environment, or from the options you pass to its factory. Keep keys on the server. A browser bundle that imports a provider adapter would ship the key to every visitor.",
+    p("To use all of them together on a server, install versions that share one copy of ONNX Runtime:"),
+    sh(`
+      npm install @huggingface/transformers@3 kokoro-js onnxruntime-node@1.21.0
+    `),
+    note(
+      "Why these versions",
+      "`kokoro-js` 1.2 needs Transformers.js 3, which uses `onnxruntime-node` 1.21.0. Installing the latest of each gives you three copies of a runtime of about 100 MB.",
     ),
-    sh(`
+    h2("Set your keys"),
+    p("`deepgram()` reads `DEEPGRAM_API_KEY` from the environment, or takes `apiKey`. On-device models and the mock need no key."),
+    code("bash", `
       # .env
-      DEEPGRAM_API_KEY=dg_...
-      ELEVENLABS_API_KEY=sk_...
+      DEEPGRAM_API_KEY=...
     `),
-    warn(undefined, "Never import `voiceai-sdk/<provider>` from a client component. Stream audio to your server and open the session there."),
-    h2("Check your setup"),
-    p("`doctor` checks your Node version, which provider keys it can see, and whether the local binaries are installed."),
-    sh(`
-      npx voiceai-sdk doctor
-    `),
-    p("It prints one line per provider and exits non-zero if a provider you configured can't connect."),
+    warn(undefined, "Keep keys on the server. A browser bundle that contains a key gives it to every visitor. See [Security](/docs/reference/security)."),
+    h2("Run the examples"),
+    p(
+      'These docs use top-level `await` and `await using`. Set `"type": "module"` in package.json. Node runs `await using` natively from version 24; on Node 22, use `npx tsx`.',
+    ),
     h2("Next steps"),
     ul(
-      "[Quickstart](/docs/getting-started/quickstart): run a session in memory, then on your machine.",
-      "[Choose a provider](/docs/getting-started/choose-a-provider): which one fits your app.",
+      "[Quickstart](/docs/getting-started/quickstart): a session in memory, then with real speech.",
+      "[Choose where speech runs](/docs/getting-started/choose-a-provider): device, server or cloud.",
     ),
   ],
 };
@@ -205,23 +129,11 @@ const installation: DocPage = {
 const quickstart: DocPage = {
   slug: "getting-started/quickstart",
   title: "Quickstart",
-  description:
-    "Run your first voice session in memory with no account and no microphone, then on your machine with Whisper, then on a cloud provider.",
+  description: "Run a session in memory with no account, transcribe and speak with a real provider, then hold a conversation.",
   blocks: [
-    p(
-      "By the end of this page you have run the same code three ways: in memory with nothing installed, with Whisper and Piper on your machine, and on a cloud provider. Only the provider line changes.",
-    ),
-    p("Haven't installed the package yet? See [Install](/docs/getting-started/installation)."),
-    p(
-      'The package is ESM only, and these examples use top-level `await`, so your project has to run them as ES modules. Add `"type": "module"` to package.json, for example with `npm pkg set type=module`, or name the file `hello.mts` and run it with `npx tsx`.',
-    ),
-    p(
-      "The examples also use `await using`, which Node runs natively only from Node 24. If Node 22 runs the file itself, it stops with `SyntaxError: Unexpected identifier 'session'`. On Node 22, run the examples with `npx tsx`.",
-    ),
+    p("This page runs the same API three ways: in memory, with a real provider, and as a live conversation. [Install](/docs/getting-started/installation) the package first."),
     h2("1. Run a session in memory"),
-    p(
-      "The `mock()` provider runs inside your own process. It has no network, no microphone, and needs no account, so it is the quickest way to see the API.",
-    ),
+    p("The `mock()` provider runs inside your process. It has no network and needs no account, so it is the quickest way to see the API."),
     ts(`
       import { createSession } from "voiceai-sdk";
       import { mock } from "voiceai-sdk/mock";
@@ -233,222 +145,116 @@ const quickstart: DocPage = {
 
       console.log(heard.ok, heard.text, spoken.durationMs);
     `),
-    p(
-      "Run it with `npx tsx hello.ts` or `bun hello.ts`. You see `true`, the text, and how long the spoken reply would play.",
-    ),
-    p("Three things to notice:"),
+    p("You see `true`, the text, and how long the reply would play. Three things to notice:"),
     ul(
       "`await using` closes the session when the block ends, even if your code throws.",
-      "`session.transcribe` resolves with a result. Audio with no speech sets `ok: false` and a `reason`. It does not throw.",
-      "`session.speak` returns audio you can await all at once or iterate chunk by chunk.",
+      "`transcribe` resolves with a result. Audio with no speech sets `ok: false` and a `reason`; it does not throw.",
+      "`speak` returns audio you can await in one piece or iterate chunk by chunk.",
     ),
-    p(
-      "Mock only understands audio made with `mock.audio`, which is why this example doesn't load a file. For real speech, use a real engine.",
-    ),
-    h2("2. Run it on your machine"),
-    p(
-      "`local()` runs whisper.cpp for speech-to-text and Piper for text-to-speech: real models, still no account. Install both and check them with `npx voiceai-sdk doctor`.",
-    ),
+    p("The mock only understands audio made with `mock.audio()`. For real speech, use a real provider."),
+    h2("2. Use real speech"),
+    p("Set `DEEPGRAM_API_KEY`, then change the provider. Everything after `createSession` stays the same."),
     ts(`
+      import { readFile, writeFile } from "node:fs/promises";
       import { createSession } from "voiceai-sdk";
-      import { local } from "voiceai-sdk/local";
+      import { deepgram } from "voiceai-sdk/deepgram";
 
-      await using session = await createSession(local({ model: "base.en", voice: "en_US-amy-medium" }));
+      await using session = await createSession(deepgram(), { language: "en" });
 
-      const result = await session.transcribe(await Bun.file("hello.wav").bytes());
-      console.log(result.ok, result.text);
+      const heard = await session.transcribe(await readFile("hello.wav"));
+      console.log(heard.text);
+
+      const reply = await session.speak(\`You said: \${heard.text}\`, { format: "wav" });
+      await writeFile("reply.wav", reply.audio);
     `),
-    p(
-      "The only change is the provider import. The first run downloads the `base.en` model, so it takes a minute. After that you see `true` and what was said in `hello.wav`.",
-    ),
+    p("No account? Use `device.moonshine()` and `device.kokoro()` instead. They download their models the first time. See [Run without the cloud](/docs/guides/run-offline)."),
     h2("3. Hold a conversation"),
-    p(
-      "A session can also listen and answer in a loop. `session.converse` calls your handler for each finished sentence and speaks what it returns.",
-    ),
+    p("Connect audio to the session and pass `converse` a function from what the caller said to what to say back. This server talks to a browser over a WebSocket:"),
     ts(`
+      import { WebSocketServer } from "ws";
       import { createSession } from "voiceai-sdk";
-      import { local } from "voiceai-sdk/local";
+      import { deepgram } from "voiceai-sdk/deepgram";
       import { webSocketAudio } from "voiceai-sdk/ws";
 
-      Bun.serve({
-        port: 3000,
-        fetch: (req, server) => (server.upgrade(req) ? undefined : new Response("upgrade required", { status: 426 })),
-        websocket: {
-          async open(ws) {
-            await using session = await createSession(local());
-            session.connect(webSocketAudio(ws));
+      new WebSocketServer({ port: 8080 }).on("connection", async (socket) => {
+        await using session = await createSession(deepgram(), { language: "en" });
+        session.connect(webSocketAudio(socket));
 
-            await session.say\`Hi, I'm listening.\`;
-            await session.converse(async (text) => \`You said: \${text}\`);
-          },
-        },
+        await session.say\`Hi, I'm listening.\`;
+        await session.converse((text) => \`You said: \${text}\`);
       });
     `),
-    p(
-      "Point any client that streams 16 kHz PCM over a WebSocket at `ws://localhost:3000`. Each time you stop talking, the session repeats what it heard. When the socket closes, `converse` resolves and the session closes with it.",
-    ),
-    h2("4. Move to a cloud provider"),
-    p("Swap the import and the factory. Everything after `createSession` stays the same."),
-    providerTabs(
-      {
-        id: "openai",
-        label: "OpenAI Realtime",
-        lang: "ts",
-        code: `
-          import { createSession } from "voiceai-sdk";
-          import { openai } from "voiceai-sdk/openai";
+    p("In the page, one call opens the microphone and plays the replies:"),
+    ts(`
+      import { connectAudioSocket } from "voiceai-sdk/browser";
 
-          await using session = await createSession(openai());
-
-          const result = await session.transcribe(await Bun.file("hello.wav").bytes());
-          console.log(result.ok, result.text);
-        `,
-        note: "No extra package. Set `OPENAI_API_KEY` on your server. See [OpenAI Realtime](/docs/providers/openai).",
-      },
-      {
-        id: "deepgram",
-        label: "Deepgram",
-        lang: "ts",
-        code: `
-          import { createSession } from "voiceai-sdk";
-          import { deepgram } from "voiceai-sdk/deepgram";
-
-          await using session = await createSession(deepgram());
-
-          const result = await session.transcribe(await Bun.file("hello.wav").bytes());
-          console.log(result.ok, result.text);
-        `,
-        note: "No extra package. Set `DEEPGRAM_API_KEY` on your server. See [Deepgram](/docs/providers/deepgram).",
-      },
-      {
-        id: "azure",
-        label: "Azure Speech",
-        lang: "ts",
-        code: `
-          import { createSession } from "voiceai-sdk";
-          import { azure } from "voiceai-sdk/azure";
-
-          await using session = await createSession(azure());
-
-          const result = await session.transcribe(await Bun.file("hello.wav").bytes());
-          console.log(result.ok, result.text);
-        `,
-        note: "Install `microsoft-cognitiveservices-speech-sdk`. Set `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` on your server. See [Azure Speech](/docs/providers/azure).",
-      },
-    ),
-    p("Keys stay on the server. Never import a provider in code that ships to the browser."),
+      const call = await connectAudioSocket("ws://localhost:8080");
+      // Later: await call.close();
+    `),
+    p("Each time you stop talking, the session answers. When the page closes the socket, `converse` resolves and the session closes."),
+    h2("Or try a finished one"),
+    p("The repository has a page you can talk to, with cloud or local speech and a language model if you have a key. It shows what was heard when you interrupt, and where the time goes. It needs [Bun](https://bun.sh)."),
+    sh(`
+      npm run talk
+    `),
     h2("Next steps"),
     ul(
-      "[Choose a provider](/docs/getting-started/choose-a-provider): which one fits your app.",
-      "[Give your agent a voice](/docs/guides/give-your-agent-a-voice): hand a model `speak`, `listen`, and `end_call` tools.",
-      "[One session per caller](/docs/guides/per-caller-sessions): keep a session between reconnects with a key.",
+      "[Give your agent a voice](/docs/guides/give-your-agent-a-voice): put a language model in the middle.",
+      "[Placement and fallback](/docs/concepts/placement-and-fallback): what happens when a provider fails.",
+      "[Test with mock()](/docs/guides/testing-with-mock): run conversations in CI.",
     ),
   ],
 };
 
-const chooseProvider: DocPage = {
+const choose: DocPage = {
   slug: "getting-started/choose-a-provider",
-  title: "Choose a provider",
-  description: "Pick where speech is processed, based on whether you need speech-to-speech, streaming transcripts, or a specific voice.",
+  title: "Choose where speech runs",
+  description: "Pick a place for each stage: on the user's device, on your own server, or at a cloud provider.",
   blocks: [
     p(
-      "Every provider runs the same session API, so the choice is about what happens to the audio: where it is processed, how fast the first words come back, and which voices and languages you get. You can change your mind later by changing one import.",
+      "Every provider runs behind the same session API, so the choice is about where the audio goes and what does the work. You can choose differently for each stage and change your mind by changing one line.",
     ),
-    h2("Start with the shape of your app"),
+    h2("The three places"),
     table(
-      ["If you are building", "Start with", "Why"],
+      ["Place", "Good for", "Watch out for"],
       [
-        ["A phone or voice agent that talks back", "[OpenAI Realtime](/docs/providers/openai)", "Speech in and speech out in one model, with barge-in"],
-        ["An agent with your own LLM in the middle", "[Deepgram](/docs/providers/deepgram) + [ElevenLabs](/docs/providers/elevenlabs)", "Streaming transcripts in, streaming speech out, any model between"],
-        ["Transcripts of recordings or meetings", "[AssemblyAI](/docs/providers/assemblyai) or [Speechmatics](/docs/providers/speechmatics)", "Word timings and speaker labels"],
-        ["An app already on a cloud vendor", "[Google Cloud](/docs/providers/google), [Azure](/docs/providers/azure) or [AWS](/docs/providers/aws)", "Billing, regions and credentials you already have"],
-        ["Offline or on-device work", "[Local](/docs/providers/local)", "Whisper and Piper on your machine, no account"],
-        ["Unit tests and CI", "[Mock](/docs/providers/mock)", "In-process, scripted, no network"],
+        ["**Cloud** ([Deepgram](/docs/providers/deepgram))", "The best accuracy in our tests, streaming in both directions, no load on your hardware", "Needs a key and a network. Audio leaves your systems."],
+        ["**Your server** ([Whisper, Moonshine](/docs/providers/whisper), [Kokoro](/docs/providers/kokoro))", "Audio stays with you. No per-minute bill. Works offline.", "Needs CPU. Speech generation was slower than real time on our test laptop."],
+        ["**The user's device** (the same models, in a browser)", "Audio never leaves the page", "First visit downloads the models. Not tested in a browser yet."],
       ],
     ),
-    h2("One provider or a pipeline"),
-    p(
-      "A speech-to-speech provider such as `openai()` hears and answers in one connection. Any provider that does only one direction can be combined with another in a pipeline:",
+    p("[Benchmarks](/docs/reference/benchmarks) has the numbers behind this table and how we measured them."),
+    h2("Start from your app"),
+    table(
+      ["If you are building", "Start with"],
+      [
+        ["A phone or voice agent", "`deepgram()` for both directions, with `device.silero()` for turn detection"],
+        ["Something that must keep working offline", "`[deepgram(), device.moonshine()]`, so it falls back when the network goes"],
+        ["Something that must not send audio out", "`device.moonshine()` and `device.kokoro()`"],
+        ["Transcripts in languages other than English", "`deepgram()`, or `device.whisper()` with `language` set"],
+        ["Tests and CI", "`mock()`"],
+      ],
     ),
+    h2("Mix stages"),
+    p("Pass a provider per stage instead of one for everything. A list is tried in order."),
     ts(`
       import { createSession } from "voiceai-sdk";
       import { deepgram } from "voiceai-sdk/deepgram";
-      import { elevenlabs } from "voiceai-sdk/elevenlabs";
+      import { device } from "voiceai-sdk/device";
 
-      await using session = await createSession({ stt: deepgram(), tts: elevenlabs() });
+      await using session = await createSession({
+        vad: device.silero(),
+        stt: device.moonshine(), // speech is transcribed here
+        tts: deepgram(), // only the reply text goes to the cloud
+      });
     `),
-    p(
-      "A pipeline gives you a model of your choice between the two halves and the voice you want. A single speech-to-speech provider has fewer moving parts. Both expose the same methods; `session.capabilities` tells you what the combination supports.",
-    ),
-    h2("Questions to ask"),
-    ul(
-      "**Does it need to talk back?** OpenAI Realtime, Deepgram, ElevenLabs, Cartesia, Rime, Local and the three cloud vendors speak. AssemblyAI, Gladia and Speechmatics only transcribe.",
-      "**Do you need partial transcripts while someone speaks?** Check `streamingStt` in [Compare providers](/docs/providers).",
-      "**Do you need to know who said what?** Check diarization. It depends on the provider and sometimes on the language.",
-      "**Where can the audio go?** Some teams can't send audio to a third party. [Local](/docs/providers/local) keeps it on your machine.",
-    ),
-    tip(
-      "Try two",
-      "Because only the import changes, run the same test audio through two providers with [Mock](/docs/providers/mock) fixtures and compare the transcripts before you commit.",
-    ),
+    tip(undefined, "In this setup the caller's voice never leaves your server. Only the text of the reply does."),
     h2("Next steps"),
     ul(
-      "[Compare providers](/docs/providers): every capability side by side.",
-      "[Capabilities](/docs/reference/capabilities): what each capability flag means.",
+      "[Compare providers](/docs/providers): what each one can do.",
+      "[Placement and fallback](/docs/concepts/placement-and-fallback): how the session picks and switches.",
     ),
   ],
 };
 
-const upgrade: DocPage = {
-  slug: "upgrade-from-0-2",
-  title: "Upgrade from 0.2",
-  description: "What changed between 0.2 and 1.0, and how to move each call to the new API.",
-  blocks: [
-    p(
-      "1.0 replaces the separate transcriber and synthesizer clients with one session, moves every provider to its own subpath, and turns failed recognitions into results instead of exceptions. Most apps upgrade by changing imports and a few call sites.",
-    ),
-    h2("Install 1.0"),
-    install("voiceai-sdk@1"),
-    p("The package is now ESM only and needs Node 22 or later."),
-    h2("One session instead of two clients"),
-    p("0.2 had `createTranscriber` and `createSynthesizer`. 1.0 has `createSession`, which does both."),
-    table(
-      ["0.2", "1.0"],
-      [
-        ["`createTranscriber({ provider: \"deepgram\" })`", "`createSession(deepgram())`"],
-        ["`createSynthesizer({ provider: \"elevenlabs\" })`", "`createSession(elevenlabs())`"],
-        ["Both, wired by hand", "`createSession({ stt: deepgram(), tts: elevenlabs() })`"],
-        ["`transcriber.recognize(buffer)`", "`session.transcribe(buffer)`"],
-        ["`transcriber.stream(source)` events", "`for await (const t of session.listen(source))`"],
-        ["`synthesizer.synthesize(text)`", "`session.speak(text)`"],
-        ["`client.destroy()`", "`await using`, or `session.close()`"],
-      ],
-    ),
-    h2("Provider imports"),
-    p("Providers are no longer chosen by a string. Import the factory from its subpath:"),
-    ts(`
-      // 0.2
-      import { createTranscriber } from "voiceai-sdk";
-      const transcriber = createTranscriber({ provider: "deepgram", apiKey: process.env.DEEPGRAM_API_KEY });
-
-      // 1.0
-      import { createSession } from "voiceai-sdk";
-      import { deepgram } from "voiceai-sdk/deepgram";
-      await using session = await createSession(deepgram());
-    `),
-    h2("Errors"),
-    p(
-      "In 0.2, audio with no speech threw `NoSpeechError`. In 1.0 it resolves with `ok: false` and `reason: \"no_speech\"`. Errors that are still thrown are `VoiceError` instances with a `code`; see [Errors](/docs/reference/errors).",
-    ),
-    ts(`
-      const result = await session.transcribe(audio);
-      if (!result.ok) console.log("nothing heard:", result.reason);
-    `),
-    h2("Options that fail loudly"),
-    p(
-      "0.2 dropped options a provider didn't support. 1.0 throws `unsupported` from `createSession` instead. If an upgrade starts failing there, check the option against [Capabilities](/docs/reference/capabilities) and remove it or switch providers.",
-    ),
-  ],
-};
-
-export const startPages: DocPage[] = [overview, installation, quickstart, chooseProvider, upgrade];
+export const startPages: DocPage[] = [overview, installation, quickstart, choose];

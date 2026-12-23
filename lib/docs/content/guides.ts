@@ -1,928 +1,502 @@
-import { type DocPage, code, h2, install, note, ol, p, table, tabs, tip, ts, ul, warn } from "../blocks";
+import { type DocPage, h2, note, p, sh, table, tip, ts, ul, warn } from "../blocks";
 
-const giveYourAgentAVoice: DocPage = {
+const section = "Guides";
+
+const agentVoice: DocPage = {
   slug: "guides/give-your-agent-a-voice",
   title: "Give your agent a voice",
-  description: "Connect a language model to a voice session so it hears the caller, answers out loud, and can end the call.",
+  description: "Put a language model inside a spoken conversation, with replies that start before the model has finished writing.",
+  section,
   blocks: [
-    p(
-      "A voice session turns the caller's speech into text and your text into speech. Put a model between the two and you have a voice agent. This guide uses the AI SDK's `streamText` for the model, `session.converse` for the turn loop, and `voiceTools` so the model can act on the call.",
-    ),
-    h2("Install"),
-    install("voiceai-sdk", "ai"),
-    p(
-      '`streamText` comes from the `ai` package, not from VoiceAI SDK. Set up its model the way the AI SDK documents. The examples use the model string `"openai/gpt-5"`, but any model that streams text works.',
-    ),
-    h2("How a turn works"),
-    ol(
-      "The session listens until the caller stops talking, then produces a final transcript.",
-      "`session.converse` calls your handler with that text and a `ctx` object.",
-      "Your handler starts the model and returns its text stream, an `AsyncIterable<string>`.",
-      "The session passes the stream to `speak`, so it starts talking as soon as the first words arrive.",
-      "If the caller talks over the reply, the session stops speaking and aborts `ctx.signal`.",
-    ),
-    p(
-      "`ctx` holds three things: `signal`, which aborts when the turn is interrupted, `history`, the turns so far, and `session`, the session itself.",
-    ),
-    h2("Stream the reply into speech"),
-    p(
-      "This server takes audio over a WebSocket, transcribes it with Deepgram, and speaks with ElevenLabs. The model sits in the handler.",
-    ),
+    p("`session.converse` calls your function with what the caller said and speaks what you return. If your agent already takes text and returns text, that is all the wiring there is."),
+    h2("Stream the model's reply"),
+    p("Return an async iterable of text instead of a string. The session speaks each sentence as soon as it is complete, so the caller doesn't wait for the whole answer. This example uses the AI SDK, but any stream of strings works."),
     ts(`
       import { streamText } from "ai";
+      import { WebSocketServer } from "ws";
       import { createSession } from "voiceai-sdk";
       import { deepgram } from "voiceai-sdk/deepgram";
-      import { elevenlabs } from "voiceai-sdk/elevenlabs";
       import { webSocketAudio } from "voiceai-sdk/ws";
 
-      const system = "You are a helpful voice assistant. Answer in one or two short sentences.";
+      const system = "You help callers of a bike shop. Answer in one or two short spoken sentences.";
 
-      Bun.serve({
-        port: 3000,
-        fetch: (req, server) => (server.upgrade(req) ? undefined : new Response("upgrade required", { status: 426 })),
-        websocket: {
-          async open(ws) {
-            await using session = await createSession({ stt: deepgram(), tts: elevenlabs() });
-            session.connect(webSocketAudio(ws));
+      new WebSocketServer({ port: 8080 }).on("connection", async (socket) => {
+        await using session = await createSession(deepgram(), { language: "en" });
+        session.connect(webSocketAudio(socket));
 
-            await session.converse((text, ctx) => {
-              const result = streamText({
-                model: "openai/gpt-5",
-                system,
-                messages: [...ctx.history, { role: "user", content: text }],
-                abortSignal: ctx.signal,
-              });
-              return result.textStream;
-            });
-          },
-        },
-      });
-    `),
-    p(
-      "The handler returns `result.textStream` without waiting for it to finish. `converse` hands the stream to `speak`, which sends text on to the TTS provider as it arrives. The caller can hear the first sentence while the model is still writing the rest. How soon audio starts depends on the provider; see [Latency and audio formats](/docs/guides/latency-and-audio).",
-    ),
-    p(
-      "`ctx.history` holds the earlier turns as user and assistant messages, so the model sees the whole conversation. Passing `ctx.signal` as `abortSignal` stops the model when the caller interrupts.",
-    ),
-    h2("Give the model voice tools"),
-    p(
-      "`voiceTools(session)` from `voiceai-sdk/ai` returns four tools bound to the session, in the AI SDK's tool format:",
-    ),
-    table(
-      ["Tool", "What the model can do with it"],
-      [
-        ["`speak`", "Say something outside the normal reply, such as \"One moment\" before a slow lookup"],
-        ["`listen`", "Wait for the caller's next words and get them as text"],
-        ["`transcribe`", "Turn a piece of audio into text"],
-        ["`end_call`", "Hang up. The session closes and `converse` resolves"],
-      ],
-    ),
-    p(
-      "`converse` already speaks whatever the model writes, so most agents only need `end_call`. Pass all four with `tools: voiceTools(session)`, or pick the ones you need:",
-    ),
-    ts(`
-      import { streamText } from "ai";
-      import { voiceTools } from "voiceai-sdk/ai";
-
-      // Inside open(ws), after session.connect(...)
-      const { end_call } = voiceTools(session);
-
-      await session.converse((text, ctx) => {
-        const result = streamText({
-          model: "openai/gpt-5",
-          system: "You take table bookings for Luigi's. When the caller has what they need, say goodbye and call end_call.",
-          messages: [...ctx.history, { role: "user", content: text }],
-          tools: { end_call },
-          abortSignal: ctx.signal,
+        await session.converse((text, { history, signal }) => {
+          const { textStream } = streamText({
+            model: process.env.MODEL!,
+            system,
+            messages: [
+              ...history.map((turn) => ({ role: turn.role, content: turn.text })),
+              { role: "user" as const, content: text },
+            ],
+            abortSignal: signal,
+          });
+          return textStream;
         });
-        return result.textStream;
       });
     `),
-    p(
-      "When the model calls `end_call`, the session closes and `converse` resolves. With `await using`, the scope then ends and nothing is left open. See [Agent tools](/docs/reference/agent-tools) for each tool's input and output.",
-    ),
-    h2("Write for the ear"),
-    p("A voice agent's prompt differs from a chat prompt. The caller can't scroll back or skim."),
     ul(
-      "**Ask for short answers.** Long replies are hard to follow by ear, and callers talk over them.",
-      "**Ask for plain sentences.** Markdown, bullet points and URLs don't make sense when they are read aloud.",
-      "**Say when to hang up.** Tell the model to call `end_call` once the caller is done, or the call stays open until a timeout.",
-      "**Keep the system prompt fixed.** The conversation itself belongs in `ctx.history`, which the session keeps for you.",
+      "**`history`** holds the earlier turns as `{ role, text, interrupted? }`. You don't need to store the conversation yourself.",
+      "**`signal`** aborts when the caller interrupts or hangs up. Pass it to the model, so it stops writing a reply nobody will hear.",
     ),
-    tip(
-      "Test without audio",
-      "Your handler is a plain function. Call it from a unit test with a [Mock](/docs/providers/mock) session; see [Test with mock()](/docs/guides/testing-with-mock).",
+    h2("Say something first"),
+    p("Speak before you start listening for turns. `say` resolves once the caller has heard it."),
+    ts(`
+      import type { Session } from "voiceai-sdk";
+
+      export async function run(session: Session, name: string) {
+        await session.say\`Hi \${name}, this is the bike shop. What can I do for you?\`;
+        await session.converse(() => "One moment.");
+      }
+    `),
+    h2("Let the agent hang up"),
+    p("Close the session from the handler. Return the goodbye first, and close once it has been spoken:"),
+    ts(`
+      import type { Session } from "voiceai-sdk";
+
+      export async function run(session: Session) {
+        let finished = false;
+        session.on("speech.end", ({ interrupted }) => {
+          if (finished && !interrupted) void session.close();
+        });
+
+        await session.converse((text) => {
+          finished = /\\b(bye|that's all)\\b/i.test(text);
+          return finished ? "Thanks for calling. Goodbye." : "Anything else?";
+        });
+      }
+    `),
+    p("With a model, give it a tool that sets the same flag."),
+    h2("Write for the ear"),
+    ul(
+      "**Ask for short answers.** People can't skim speech, and they talk over long replies.",
+      "**Ask for plain sentences.** Lists, Markdown and web addresses sound wrong read aloud.",
+      "**Put the answer first.** If the caller cuts in after one sentence, they already have it.",
     ),
     h2("Next steps"),
     ul(
-      "[Build a phone agent](/docs/guides/build-a-phone-agent): put this agent on a Twilio number.",
-      "[Interruptions and barge-in](/docs/guides/interruptions): what happens when the caller talks over a reply.",
-      "[AI SDK](/docs/integrations/ai-sdk): the AI SDK integration in detail.",
+      "[Interruptions and barge-in](/docs/guides/interruptions): what happens when the caller talks over the agent.",
+      "[Latency and audio formats](/docs/guides/latency-and-audio): where the waiting time goes.",
+      "[Test with mock()](/docs/guides/testing-with-mock): check the whole loop without a microphone.",
     ),
   ],
 };
 
-const buildAPhoneAgent: DocPage = {
+const phoneAgent: DocPage = {
   slug: "guides/build-a-phone-agent",
   title: "Build a phone agent",
-  description: "Answer a phone call over Twilio Media Streams and hold a conversation on it with a voice session.",
+  description: "Answer calls on a Twilio number, detect turns well on a noisy line, and end the call cleanly.",
+  section,
   blocks: [
-    p(
-      "Twilio can connect a phone call to your server over a WebSocket, called a Media Stream. It sends the caller's audio over the socket and plays back the audio you send. `twilioMediaStream(ws)` from `voiceai-sdk/twilio` turns that socket into a transport for a session, so the agent from [Give your agent a voice](/docs/guides/give-your-agent-a-voice) can answer the phone.",
+    p("This guide builds a small server that answers a phone number. [Twilio](/docs/integrations/twilio) covers the transport itself."),
+    h2("The server"),
+    ts(`
+      import { createServer } from "node:http";
+      import { WebSocketServer } from "ws";
+      import { createSession } from "voiceai-sdk";
+      import { deepgram } from "voiceai-sdk/deepgram";
+      import { device } from "voiceai-sdk/device";
+      import { twilioMediaStream } from "voiceai-sdk/twilio";
+
+      async function answer(text: string): Promise<string> {
+        return \`I heard: \${text}. Is that right?\`; // your agent goes here
+      }
+
+      const server = createServer((request, response) => {
+        response.setHeader("content-type", "text/xml");
+        response.end(\`<Response><Connect><Stream url="wss://\${request.headers.host}/media" /></Connect></Response>\`);
+      });
+
+      new WebSocketServer({ server, path: "/media" }).on("connection", async (socket) => {
+        await using session = await createSession(
+          { vad: device.silero(), stt: deepgram(), tts: deepgram() },
+          { language: "en", idleTimeoutMs: 60_000, timeoutMs: 15 * 60_000 },
+        );
+        session.connect(twilioMediaStream(socket));
+        session.on("error", (error) => console.error(error.code, error.message));
+
+        await session.say\`Thanks for calling. How can I help?\`;
+        await session.converse((text) => answer(text));
+      });
+
+      server.listen(3000);
+    `),
+    h2("Why these choices"),
+    ul(
+      "**Silero for turns.** Phone lines are noisy. In our test with added noise, Silero kept 65 of 73 recordings as one turn and the built-in detector 52.",
+      "**Two timeouts.** `idleTimeoutMs` ends a call that went quiet. `timeoutMs` caps every call, so a stuck one can't run up a bill.",
+      "**An error listener.** One failed transcription doesn't end the call. The session emits `error` and keeps listening.",
     ),
-    h2("How a call reaches your code"),
-    ol(
-      "A caller dials your Twilio number, and Twilio sends a request to your voice webhook.",
-      "Your webhook returns TwiML that tells Twilio to stream the call to your WebSocket URL.",
-      "Twilio opens the WebSocket and streams the caller's audio as 8 kHz mu-law.",
-      "Your server opens a session, connects it to the socket, and talks.",
-      "When the socket closes, from either side, the call ends.",
-    ),
-    p(
-      "You need a Twilio number, provider keys on your server, such as `DEEPGRAM_API_KEY` and `ELEVENLABS_API_KEY`, and a public HTTPS address. Twilio only connects to `wss://` URLs, so in development, run a tunnel to your machine.",
-    ),
-    h2("Return TwiML from the webhook"),
-    p("The webhook answers with this TwiML:"),
-    code(
-      "text",
-      `
-      <?xml version="1.0" encoding="UTF-8"?>
-      <Response>
-        <Connect>
-          <Stream url="wss://voice.example.com/media" />
-        </Connect>
-      </Response>
-    `,
-      "TwiML",
-    ),
-    p(
-      "`<Connect>` keeps the call on the stream until the WebSocket closes. Nothing follows it, so Twilio ends the call when the stream ends. In the Twilio console, set your number's voice webhook to the URL that returns this TwiML, here `https://voice.example.com/voice`.",
-    ),
-    h2("Connect the stream to a session"),
-    p("One server handles both the webhook and the stream:"),
+    h2("Keep going when the cloud fails"),
+    p("Add local models as fallbacks. The call continues on them if Deepgram can't be reached."),
     ts(`
       import { createSession } from "voiceai-sdk";
       import { deepgram } from "voiceai-sdk/deepgram";
-      import { elevenlabs } from "voiceai-sdk/elevenlabs";
-      import { twilioMediaStream } from "voiceai-sdk/twilio";
+      import { device } from "voiceai-sdk/device";
 
-      const twiml = \`<?xml version="1.0" encoding="UTF-8"?>
-      <Response>
-        <Connect>
-          <Stream url="wss://voice.example.com/media" />
-        </Connect>
-      </Response>\`;
+      const moonshine = device.moonshine({ dtype: "q8" });
+      const kokoro = device.kokoro();
+      await Promise.all([moonshine.ext.preload(), kokoro.ext.preload()]); // at startup
 
-      Bun.serve({
-        port: 3000,
-        fetch(req, server) {
-          const { pathname } = new URL(req.url);
-          if (pathname === "/voice") return new Response(twiml, { headers: { "content-type": "text/xml" } });
-          if (pathname === "/media" && server.upgrade(req)) return;
-          return new Response("not found", { status: 404 });
-        },
-        websocket: {
-          async open(ws) {
-            await using session = await createSession(
-              { stt: deepgram(), tts: elevenlabs() },
-              { encoding: "mulaw", sampleRate: 8000 },
-            );
-            session.connect(twilioMediaStream(ws));
-
-            await session.say\`Thanks for calling Luigi's. How can I help?\`;
-            await session.converse(async (text) => \`You said: \${text}\`);
-          },
-        },
-      });
-    `),
-    ul(
-      '`encoding: "mulaw"` and `sampleRate: 8000` match the audio Twilio sends and expects back. If a provider can\'t work in that format, `createSession` throws `VoiceError` with code `unsupported`. Which providers accept it depends on the provider; see [Capabilities](/docs/reference/capabilities).',
-      "`session.say` speaks into the call. Interpolated values are spoken as plain text, never as SSML, so you can greet a caller by a name from your database.",
-      "When the caller hangs up, Twilio closes the socket, `converse` resolves, and `await using` closes the session.",
-    ),
-    h2("Put a model on the line"),
-    p(
-      "Replace the echo handler with a model. Phone callers can't see anything, so ask for short spoken answers, and give the model `end_call` so it can hang up.",
-    ),
-    ts(`
-      import { streamText } from "ai";
-      import { voiceTools } from "voiceai-sdk/ai";
-
-      // Inside open(ws), after session.connect(...)
-      const { end_call } = voiceTools(session);
-
-      await session.say\`Thanks for calling Luigi's. How can I help?\`;
-
-      await session.converse((text, ctx) => {
-        const result = streamText({
-          model: "openai/gpt-5",
-          system: "You answer the phone for Luigi's. Keep answers to one or two sentences. Call end_call when the caller is done.",
-          messages: [...ctx.history, { role: "user", content: text }],
-          tools: { end_call },
-          abortSignal: ctx.signal,
+      export const openSession = () =>
+        createSession({
+          vad: device.silero(),
+          stt: [deepgram(), moonshine],
+          tts: [deepgram(), kokoro],
         });
-        return result.textStream;
-      });
     `),
-    p(
-      "The reply streams into the call as the model writes it. If the caller talks over it, the session stops speaking and `ctx.signal` stops the model. See [Interruptions and barge-in](/docs/guides/interruptions).",
-    ),
-    h2("Hang up"),
-    p("The call ends when the session closes. Any of these closes it:"),
-    table(
-      ["Who decides", "How"],
-      [
-        ["The model", "It calls the `end_call` tool. The session closes and `converse` resolves."],
-        ["Your code", "You call `session.close()`. It is idempotent, so calling it after the model has hung up is safe."],
-        ["The caller", "They hang up. Twilio closes the socket and `converse` resolves."],
-      ],
-    ),
-    p(
-      "To hang up from your own code after a goodbye, wait for the goodbye to finish playing. Closing while a reply is still playing cuts it off.",
-    ),
-    ts(`
-      import { answer } from "./agent";
-
-      let done = false;
-      session.on("speech.end", () => {
-        if (done) session.close();
-      });
-
-      await session.converse((text, ctx) => {
-        if (text.toLowerCase().includes("goodbye")) {
-          done = true;
-          return "Thanks for calling. Goodbye.";
-        }
-        return answer(text, ctx);
-      });
-    `),
-    warn(
-      "Check who is calling your server",
-      "Anyone who finds your webhook and stream URLs can open a session on your provider keys. Check that requests come from Twilio before you go live; see [Twilio](/docs/integrations/twilio).",
-    ),
+    p("Preload the models when the server starts. Loading them took about three seconds each on our laptop, which is too long in the middle of a call."),
     h2("Next steps"),
     ul(
-      "[One session per caller](/docs/guides/per-caller-sessions): let a caller whose line drops resume the same conversation.",
-      "[Latency and audio formats](/docs/guides/latency-and-audio): what `sampleRate` and `encoding` change.",
-      "[Twilio](/docs/integrations/twilio): the Twilio transport in detail.",
+      "[One session per caller](/docs/guides/per-caller-sessions): pick up where a dropped call left off.",
+      "[Security](/docs/reference/security): check that requests come from Twilio.",
     ),
   ],
 };
 
-const perCallerSessions: DocPage = {
-  slug: "guides/per-caller-sessions",
-  title: "One session per caller",
-  description: "Give each caller a keyed session that is still there, with its history, when they reconnect.",
+const offline: DocPage = {
+  slug: "guides/run-offline",
+  title: "Run without the cloud",
+  description: "Hold a whole spoken conversation on your own server, with no key and no network.",
+  section,
   blocks: [
-    p(
-      "Connections drop. A phone line breaks up, a browser tab reloads, a laptop changes networks. Without a key, each new connection starts a new session, and the agent forgets the conversation. With a key, the caller gets the same session back.",
-    ),
-    h2("Give the session a key"),
-    p("Pass `key` to `createSession`. It is any string that identifies the caller."),
+    p("Four open models cover every stage: Silero notices speech, Moonshine or Whisper transcribes it, and Kokoro speaks. We ran a full conversation this way with the network switched off."),
+    h2("Install the models' packages"),
+    sh(`
+      npm install @huggingface/transformers@3 kokoro-js onnxruntime-node@1.21.0
+    `),
+    p("[Install](/docs/getting-started/installation) explains why these versions go together."),
+    h2("Load everything at startup"),
     ts(`
       import { createSession } from "voiceai-sdk";
-      import { deepgram } from "voiceai-sdk/deepgram";
-      import { elevenlabs } from "voiceai-sdk/elevenlabs";
+      import { device } from "voiceai-sdk/device";
 
-      const provider = { stt: deepgram(), tts: elevenlabs() };
+      const cacheDir = "/var/models";
+      const vad = device.silero({ model: \`\${cacheDir}/silero_vad_v5.onnx\` });
+      const stt = device.moonshine({ cacheDir, dtype: "q8" });
+      const tts = device.kokoro({ cacheDir });
 
-      await using first = await createSession(provider, { key: "caller:+15551234567" });
-      const again = await createSession(provider, { key: "caller:+15551234567" });
+      await Promise.all([stt.ext.preload(), tts.ext.preload()]);
 
-      console.log(first.id === again.id); // true
+      export const openSession = () => createSession({ vad, stt, tts });
     `),
-    p(
-      "With a key, `createSession` first looks for a live session with that key. If there is one, you get it back. If there isn't, it starts a new one. A caller who reconnects, to this server or another, picks up where they left off.",
-    ),
-    h2("Choose and store the key"),
-    p("A good key is one your server can compute again, from the same caller, on every connection:"),
-    ul(
-      "**Phone calls:** the caller's number, as in `caller:+15551234567`.",
-      "**Signed-in users:** your user id from the authenticated request, as in `user:42`.",
-      "**Anonymous clients:** a random id from `crypto.randomUUID()`, created on first connect and stored by the client, for example in a cookie, then sent again when it reconnects.",
-      "**Any of them:** a prefix such as `caller:` or `user:`, so keys from different sources can't collide.",
-    ),
-    p(
-      "If you would rather keep `session.id`, store it where your server can read it on reconnect, such as your database, and use `getSession` (below).",
-    ),
-    warn(
-      "A key is not a password",
-      "Whoever can make your server use a key resumes that session and its history. Derive keys from identity you have checked. A random id the client was given is fine; a user id the client sends unchecked is not.",
-    ),
-    h2("Reconnect the caller"),
-    p("This server keys each session by the signed-in user. Each new socket from the same user gets the same session."),
-    ts(`
-      import { createSession } from "voiceai-sdk";
-      import { deepgram } from "voiceai-sdk/deepgram";
-      import { elevenlabs } from "voiceai-sdk/elevenlabs";
-      import { webSocketAudio } from "voiceai-sdk/ws";
-      import { answer } from "./agent";
-      import { getUserId } from "./auth";
-
-      const provider = { stt: deepgram(), tts: elevenlabs() };
-
-      Bun.serve({
-        port: 3000,
-        async fetch(req, server) {
-          const userId = await getUserId(req);
-          if (userId && server.upgrade(req, { data: { userId } })) return;
-          return new Response("unauthorized", { status: 401 });
-        },
-        websocket: {
-          async open(ws) {
-            const session = await createSession(provider, {
-              key: \`user:\${ws.data.userId}\`,
-              idleTimeoutMs: 120_000,
-            });
-            session.connect(webSocketAudio(ws));
-            await session.converse(answer);
-          },
-        },
-      });
-    `),
-    p(
-      "When the socket closes, `converse` resolves and the session stays open. When the same user connects again, `createSession` returns that session, and `session.connect` attaches the new socket.",
-    ),
+    p("The first run needs a network to download the models, about 160 MB in all. Later runs read them from `cacheDir`. Silero takes a file path, so you download that one yourself; without `model` it fetches its 2 MB from a CDN each time the process starts."),
+    h2("Share the models"),
+    p("Create the providers once and use them for every session, as above. Each `device.moonshine()` you create loads its own copy into memory."),
+    h2("What to expect"),
     table(
-      ["", "After a reconnect"],
+      ["On our laptop CPU", "Measured"],
       [
-        ["`session.id` and `session.key`", "The same."],
-        ["`ctx.history`", "The same turns, so a handler that passes it to the model continues the conversation."],
-        ["The audio connection", "Gone. Call `session.connect` with the new socket."],
-        ["Your `converse` call", "Resolved when the old socket closed. Call `converse` again."],
+        ["End of speech to start of reply", "4.1 to 5.1 s"],
+        ["Caller interrupts to reply stops", "0.6 s"],
+        ["Kokoro, per second of speech", "About 1.2 s of work"],
+        ["Moonshine word errors", "7.7%"],
       ],
     ),
-    p("You don't need storage of your own to remember the conversation. It comes back with the session."),
-    h2("Set how long a session waits"),
-    p(
-      "A keyed session doesn't close when its socket does, so something else has to close it. `idleTimeoutMs` closes the session once it has been idle for that long. A session with no socket connected is idle, so this is the window a caller has to come back in.",
+    p("With a browser running on the same laptop, replies took 6 to 11 seconds."),
+    p("Kokoro is the slow part. Keep replies to a sentence or two, or let the cloud speak and keep the listening local."),
+    warn(undefined, "One conversation keeps a laptop CPU busy. Test how many calls your server can hold before you rely on this."),
+    h2("Next steps"),
+    ul(
+      "[Whisper and Moonshine](/docs/providers/whisper) and [Kokoro](/docs/providers/kokoro): every option.",
+      "[Benchmarks](/docs/reference/benchmarks): how these numbers were measured.",
     ),
-    p(
-      "This is why the server above doesn't use `await using`. It would close the session when `open` returns, which is when the socket closes, and the caller would have nothing to come back to.",
+  ],
+};
+
+const perCaller: DocPage = {
+  slug: "guides/per-caller-sessions",
+  title: "One session per caller",
+  description: "Use a key so a caller who reconnects gets the same session, with its history.",
+  section,
+  blocks: [
+    p("Calls drop. Give each session a key, and a caller who comes back within a few minutes continues the same conversation."),
+    h2("Open by key"),
+    ts(`
+      import { createSession, type Transport } from "voiceai-sdk";
+      import { deepgram } from "voiceai-sdk/deepgram";
+
+      export async function handleCall(caller: string, transport: Transport) {
+        const session = await createSession(deepgram(), {
+          key: \`caller:\${caller}\`,
+          idleTimeoutMs: 10 * 60_000,
+        });
+        session.connect(transport);
+
+        const returning = session.history.length > 0;
+        if (returning) await session.say\`Welcome back. Where were we?\`;
+        else await session.say\`Hello. How can I help?\`;
+
+        await session.converse((text) => \`You said: \${text}\`);
+      }
+    `),
+    p("If a live session has that key, `createSession` returns it. Otherwise it opens a new one."),
+    ul(
+      "**Don't use `await using` here.** It would close the session when the first call ends, and there would be nothing to come back to.",
+      "**Set `idleTimeoutMs`.** With no one connected, it is what eventually closes the session.",
     ),
-    p(
-      "When the conversation is really over, such as when the model calls `end_call`, close the session then instead of waiting for the timeout. See [Clean up sessions](/docs/guides/cleanup).",
+    h2("One server only"),
+    warn(
+      undefined,
+      "Live sessions are kept in the memory of one process. A caller who reaches a different server, or the same one after a restart, starts fresh.",
     ),
-    h2("Find sessions by id or key"),
-    p(
-      "`listSessions` returns `{ id, key, startedAt, state }` for each live session. `getSession` reconnects to one by id. Neither starts a new session.",
-    ),
+    p("If you run more than one server, route each caller to the same one, or save `session.history` in your own database when a call ends and pass it to your model on the next."),
+    h2("Find sessions"),
     ts(`
       import { getSession, listSessions } from "voiceai-sdk";
       import { deepgram } from "voiceai-sdk/deepgram";
-      import { elevenlabs } from "voiceai-sdk/elevenlabs";
 
-      const provider = { stt: deepgram(), tts: elevenlabs() };
+      for (const { id, key, startedAt, state } of await listSessions(deepgram())) {
+        console.log(id, key, startedAt, state);
+      }
 
-      const live = await listSessions(provider);
-      const found = live.find((s) => s.key === "user:42");
-
-      if (found) {
-        const session = await getSession(provider, found.id);
-        console.log(session.key, session.usage());
+      export async function hangUp(id: string) {
+        const session = await getSession(deepgram(), id);
+        await session.close();
       }
     `),
-    p(
-      "Don't use `await using` with `getSession` for a session a caller is still in. When the scope ends, it would close their session.",
-    ),
-    h2("Next steps"),
-    ul(
-      "[Sessions and keys](/docs/concepts/sessions-and-keys): how keyed sessions work.",
-      "[Clean up sessions](/docs/guides/cleanup): make sure keyed sessions close when callers don't come back.",
-      "[Build a phone agent](/docs/guides/build-a-phone-agent): key sessions by the caller's phone number.",
-    ),
   ],
 };
 
 const interruptions: DocPage = {
   slug: "guides/interruptions",
   title: "Interruptions and barge-in",
-  description: "Stop speaking when the caller talks, stop the model with it, and choose when a turn ends.",
+  description: "What the session does when a caller talks over the reply, and what you can control.",
+  section,
   blocks: [
-    p(
-      "Callers don't wait for an agent to finish. When they talk over a reply, the agent should stop, listen, and answer what they just said. This is called barge-in. `session.converse` handles it for you; this page shows what happens and which parts you control.",
-    ),
-    h2("What happens when the caller talks over a reply"),
-    ol(
-      "The session is speaking a reply your handler returned.",
-      "Voice activity detection hears the caller start to speak.",
-      "The session stops the speech, emits `interrupt`, and aborts `ctx.signal` for that turn.",
-      "Once the caller has been silent for `vad.silenceMs`, the session calls your handler with the new text.",
-    ),
+    p("People interrupt. When the caller starts talking during a reply, `converse` stops speaking and listens. You don't have to write anything for this to work."),
+    h2("What happens"),
     table(
-      ["Control", "What it does"],
+      ["Step", "What the session does"],
       [
-        ["`ctx.signal`", "Aborts when the current turn is interrupted"],
-        ["`vad.silenceMs`", "How long the caller must be silent before a turn ends"],
-        ["`session.on(\"interrupt\", fn)`", "Runs `fn` each time speech is cut off"],
-        ["`session.interrupt()`", "Stops the current speech from your own code"],
-        ["`session.capabilities.interruptions`", "Whether the session can stop speech partway"],
+        ["The caller talks for `minSpeechMs`", "Decides it is speech, not a cough"],
+        ["Right after", "Stops the reply and drops audio already queued on the phone or in the browser"],
+        ["At the same time", "Aborts `signal`, so your model stops writing"],
+        ["Then", "Records only the words the caller heard, and emits `interrupt`"],
+        ["When the caller stops", "Calls your handler with what they said"],
       ],
     ),
-    h2("Stop the model with `ctx.signal`"),
-    p(
-      "A reply that was cut off is no longer needed, but the model keeps writing it unless you stop it. Pass `ctx.signal` to the model call and to anything else the handler waits on.",
-    ),
+    p("In our tests the reply stopped 0.5 to 0.6 seconds after the caller started. That includes the 0.2 seconds of speech it waits for."),
+    h2("The model knows it was cut off"),
+    p("An interrupted reply is marked in the history, and its text ends where the caller stopped it. Tell the model what that means:"),
     ts(`
-      import { streamText } from "ai";
+      import type { HistoryItem } from "voiceai-sdk";
 
-      await session.converse(async (text, ctx) => {
-        const res = await fetch("https://api.example.com/orders/latest", { signal: ctx.signal });
-        const order = await res.json();
-
-        const result = streamText({
-          model: "openai/gpt-5",
-          system: \`Answer questions about this order: \${JSON.stringify(order)}\`,
-          messages: [...ctx.history, { role: "user", content: text }],
-          abortSignal: ctx.signal,
-        });
-        return result.textStream;
-      });
+      export const toMessages = (history: readonly HistoryItem[]) =>
+        history.map((turn) => ({
+          role: turn.role,
+          content: turn.interrupted ? \`\${turn.text}... [the caller interrupted here]\` : turn.text,
+        }));
     `),
-    p(
-      "When the caller interrupts, the `fetch` and the model stream both stop, and the model stops producing a reply nobody will hear. The next turn starts from the caller's new words.",
-    ),
-    h2("Choose when a turn ends"),
-    p(
-      "`vad.silenceMs` is how long the caller must be silent before the session treats the turn as finished and calls your handler.",
-    ),
+    p("The cut-off point is an estimate from how much audio had played. In our tests it was usually right to within a few words."),
+    h2("The caller who wasn't finished"),
+    p("Sometimes a caller pauses and carries on just as the agent is about to answer. If the reply has not started, the session waits and hands your handler both parts as one turn."),
+    h2("Control it"),
     ts(`
       import { createSession } from "voiceai-sdk";
       import { deepgram } from "voiceai-sdk/deepgram";
-      import { elevenlabs } from "voiceai-sdk/elevenlabs";
 
-      await using session = await createSession(
-        { stt: deepgram(), tts: elevenlabs() },
-        { vad: { silenceMs: 800 } },
-      );
-    `),
-    ul(
-      "A shorter value answers sooner, but can cut in when the caller pauses mid-sentence.",
-      "A longer value lets the caller pause to think, but every reply starts later.",
-    ),
-    p("Tune it on recordings of real calls. The right value depends on your callers and on what they are asked."),
-    h2("Pick up after an interruption"),
-    p(
-      "The `interrupt` event fires each time speech is cut off. Use it to tell the model on the next turn, so it doesn't repeat the whole reply or lose the thread.",
-    ),
-    ts(`
-      import { streamText } from "ai";
-
-      let interrupted = false;
-      session.on("interrupt", () => {
-        interrupted = true;
+      await using session = await createSession(deepgram(), {
+        vad: { silenceMs: 600, minSpeechMs: 250 },
+        interruptions: true, // false plays every reply to the end
       });
 
-      await session.converse((text, ctx) => {
-        const note = interrupted ? " The caller interrupted your last reply. Don't repeat it in full." : "";
-        interrupted = false;
-
-        const result = streamText({
-          model: "openai/gpt-5",
-          system: "You are a helpful voice assistant. Keep answers short." + note,
-          messages: [...ctx.history, { role: "user", content: text }],
-          abortSignal: ctx.signal,
-        });
-        return result.textStream;
+      session.on("interrupt", ({ heard, text }) => {
+        console.log(\`The caller heard \${heard.length} of \${text.length} characters\`);
       });
     `),
-    h2("Stop speech from your own code"),
-    p(
-      "`session.interrupt()` stops the current speech right away. Use it when something outside the conversation decides, such as a supervisor pressing Stop in a dashboard.",
-    ),
-    ts(`
-      import { getSession } from "voiceai-sdk";
-      import { deepgram } from "voiceai-sdk/deepgram";
-      import { elevenlabs } from "voiceai-sdk/elevenlabs";
-
-      const provider = { stt: deepgram(), tts: elevenlabs() };
-
-      export async function stopSpeaking(sessionId: string) {
-        const session = await getSession(provider, sessionId);
-        session.interrupt();
-      }
-    `),
-    p(
-      "This example doesn't use `await using`. The session belongs to the call, and ending the scope would close it and hang up on the caller.",
-    ),
-    h2("Check that the provider supports it"),
-    p(
-      "`session.capabilities.interruptions` is `true` when the session can stop speech partway. It depends on the provider; see [Capabilities](/docs/reference/capabilities).",
-    ),
-    ts(`
-      if (!session.capabilities.interruptions) {
-        console.warn(\`\${session.provider} can't be interrupted. Keep replies short.\`);
-      }
-    `),
-    p("Where it is `false`, ask the model for short replies, so the caller doesn't wait long for a turn to speak."),
-    h2("Next steps"),
     ul(
-      "[Latency and audio formats](/docs/guides/latency-and-audio): how `vad.silenceMs` adds to the wait before a reply.",
-      "[Give your agent a voice](/docs/guides/give-your-agent-a-voice): the full model handler.",
+      "**`minSpeechMs`** higher ignores more coughs and background voices, but reacts later.",
+      "**`silenceMs`** lower answers sooner, but cuts in when people pause to think.",
+      "**`session.interrupt()`** stops the current reply from your own code.",
     ),
+    tip(undefined, "Too many false interruptions usually means background noise. Try [Silero](/docs/providers/silero) before you raise `minSpeechMs`."),
   ],
 };
 
-const testingWithMock: DocPage = {
+const testing: DocPage = {
   slug: "guides/testing-with-mock",
   title: "Test with mock()",
-  description: "Test voice code in memory with scripted transcripts and fake audio, with no network and no API keys.",
+  description: "Run whole conversations in a test runner, including interruptions and provider failures, with no microphone and no network.",
+  section,
   blocks: [
-    p(
-      "`mock()` from `voiceai-sdk/mock` is a provider that runs inside your process. It has the same session API as a real provider, makes no network calls, and needs no key. Use it to test the code around speech: your handlers, your branches on `ok`, and your cleanup.",
-    ),
-    h2("Make the provider a parameter"),
-    p(
-      "Tests can only swap in `mock()` if your code lets them. Take the provider as an argument, with the real one as the default.",
-    ),
+    p("Your handler is a function from text to text, so you can test it directly. To test the conversation around it, use `mock()`."),
+    h2("Script a conversation"),
     ts(`
-      // agent.ts
-      import { createSession } from "voiceai-sdk";
-      import { deepgram } from "voiceai-sdk/deepgram";
-      import { elevenlabs } from "voiceai-sdk/elevenlabs";
-
-      type Provider = Parameters<typeof createSession>[0];
-
-      export function openAgentSession(provider: Provider = { stt: deepgram(), tts: elevenlabs() }) {
-        return createSession(provider, { vad: { silenceMs: 800 } });
-      }
-
-      export async function answer(text: string): Promise<string> {
-        if (text.toLowerCase().includes("hours")) return "We're open nine to five, Monday to Friday.";
-        return "I can help with opening hours. What would you like to know?";
-      }
-    `),
-    p(
-      "`answer` is a `converse` handler. In production it would call a model; keep that call behind a parameter too, so tests don't reach the network.",
-    ),
-    h2("Script what the session hears"),
-    table(
-      ["Use", "To"],
-      [
-        ["`mock()`", "Get a session with no network and no key"],
-        ["`mock.audio(text)`", "Make fake audio bytes that transcribe to `text`"],
-        ["`mock({ transcripts: [...] })`", "Fix what `transcribe` and `listen` return, in order, whatever audio you pass"],
-        ["`session.speak` on a mock session", "Get silent PCM of a plausible length, so duration checks work"],
-      ],
-    ),
-    p(
-      "`mock.audio` suits tests that start from audio. `transcripts` suits tests where your code reads audio from somewhere else, such as a transport, and only the words matter.",
-    ),
-    ts(`
+      import assert from "node:assert/strict";
+      import { test } from "node:test";
       import { createSession } from "voiceai-sdk";
       import { mock } from "voiceai-sdk/mock";
 
-      await using session = await createSession(mock({ transcripts: ["what are your hours", "thanks, bye"] }));
+      const answer = (text: string) => (text.includes("hours") ? "We open at nine." : "How can I help?");
 
-      const first = await session.transcribe(new Uint8Array(3200));
-      const second = await session.transcribe(new Uint8Array(3200));
-
-      console.log(first.text, second.text); // "what are your hours" "thanks, bye"
-    `),
-    h2("Test a converse handler"),
-    p(
-      "Call the handler the way `converse` would, with the text the session heard, then speak the reply. Pick your test runner:",
-    ),
-    tabs(
-      {
-        label: "bun:test",
-        lang: "ts",
-        code: `
-          import { expect, test } from "bun:test";
-          import { mock } from "voiceai-sdk/mock";
-          import { answer, openAgentSession } from "./agent";
-
-          test("answers a question about opening hours", async () => {
-            await using session = await openAgentSession(mock());
-
-            const heard = await session.transcribe(mock.audio("what are your hours"));
-            const reply = await answer(heard.text);
-            const spoken = await session.speak(reply);
-
-            expect(heard.ok).toBe(true);
-            expect(reply).toContain("nine to five");
-            expect(spoken.ok).toBe(true);
-          });
-        `,
-      },
-      {
-        label: "node:test",
-        lang: "ts",
-        code: `
-          import assert from "node:assert/strict";
-          import { test } from "node:test";
-          import { mock } from "voiceai-sdk/mock";
-          import { answer, openAgentSession } from "./agent.ts";
-
-          test("answers a question about opening hours", async () => {
-            await using session = await openAgentSession(mock());
-
-            const heard = await session.transcribe(mock.audio("what are your hours"));
-            const reply = await answer(heard.text);
-            const spoken = await session.speak(reply);
-
-            assert.equal(heard.ok, true);
-            assert.match(reply, /nine to five/);
-            assert.equal(spoken.ok, true);
-          });
-        `,
-      },
-    ),
-    p(
-      "If your handler reads `ctx`, pass it an object with `signal`, `history` and `session`, using the mock session and `new AbortController().signal`. Aborting that controller in a test checks how the handler behaves when the caller interrupts.",
-    ),
-    h2("Assert on silence"),
-    p(
-      "Audio with no speech is a result, not an error. `transcribe` resolves with `ok: false` and a `reason`, so test that your code checks `ok` instead of wrapping the call in `try`.",
-    ),
-    ts(`
-      import { expect, test } from "bun:test";
-      import { mock } from "voiceai-sdk/mock";
-      import { openAgentSession } from "./agent";
-
-      test("hears nothing in silence", async () => {
-        await using session = await openAgentSession(mock());
-
-        const heard = await session.transcribe(mock.audio(""));
-
-        expect(heard.ok).toBe(false);
-        expect(heard.reason).toBe("no_speech");
+      test("tells callers the opening hours", async () => {
+        await using session = await createSession(mock({ transcripts: ["hello", "what are your hours?"] }));
+        await session.converse(answer);
+        assert.equal(session.history.at(-1)?.text, "We open at nine.");
       });
     `),
-    p(
-      "Then test the branch your app takes on `ok: false`, such as asking the caller to repeat, with the same audio.",
-    ),
-    h2("Run it in CI"),
-    p("Mock reads no keys and opens no connections, so these tests run on any CI runner without secrets."),
-    tabs(
-      { label: "Bun", lang: "bash", code: "bun test" },
-      { label: "Node", lang: "bash", code: "npx tsx --test agent.test.ts" },
-    ),
-    ul(
-      "Leave provider keys out of the CI environment. A test that uses a real provider by mistake then fails instead of calling the provider.",
-      "`await using` closes each mock session when its test ends, so sessions don't leak between tests.",
-      "Mock only understands audio made with `mock.audio`. To check real recordings, run them through a real provider outside your unit tests.",
-    ),
-    h2("Next steps"),
-    ul(
-      "[Mock](/docs/providers/mock): every option of the mock provider.",
-      "[Give your agent a voice](/docs/guides/give-your-agent-a-voice): the handler these tests exercise.",
-    ),
+    h2("Test an interruption"),
+    p("With a memory transport, your test plays the caller. `playback: \"manual\"` lets it decide how much of the reply has been heard."),
+    ts(`
+      import assert from "node:assert/strict";
+      import { test } from "node:test";
+      import { setTimeout } from "node:timers/promises";
+      import { createSession, memoryTransport } from "voiceai-sdk";
+      import { mock } from "voiceai-sdk/mock";
+
+      test("remembers only what the caller heard", async () => {
+        await using session = await createSession(mock());
+        const { transport, caller } = memoryTransport({ playback: "manual" });
+        session.connect(transport);
+
+        const interrupted = new Promise<string>((resolve) => session.on("interrupt", (e) => resolve(e.heard)));
+        const done = session.converse(() => "Once upon a time there was a fox who lived in a wood.");
+
+        caller.send(mock.samples("tell me a story"));
+        caller.silence(1000);
+        while (transport.written() < 16_000) await setTimeout(5); // wait for a second of audio
+
+        caller.listen(16_000); // the caller hears that second, and no more
+        caller.send(mock.samples("stop"));
+        assert.ok((await interrupted).startsWith("Once upon"));
+
+        caller.hangup();
+        await done;
+      });
+    `),
+    h2("Test a provider failure"),
+    p("Give two mocks different names, and make the first one fail:"),
+    ts(`
+      import assert from "node:assert/strict";
+      import { test } from "node:test";
+      import { createSession } from "voiceai-sdk";
+      import { mock } from "voiceai-sdk/mock";
+
+      test("switches to the local model when the cloud is down", async () => {
+        await using session = await createSession({
+          stt: [mock({ name: "cloud", failAlways: "network" }), mock({ name: "local" })],
+        });
+        const result = await session.transcribe(mock.audio("still here"));
+        assert.equal(result.text, "still here");
+        assert.equal(session.placement.stt?.provider, "local");
+      });
+    `),
+    h2("What mocks can't tell you"),
+    p("The mock never blocks, never mishears and always answers at once. When we first ran the SDK on real models, we found problems that every mock test had missed. Before you ship, run a few real recordings through your real providers."),
+    note(undefined, "[Write a provider](/docs/providers/custom) covers `conformance`, which checks a provider against real recordings."),
   ],
 };
 
-const latencyAndAudio: DocPage = {
+const latency: DocPage = {
   slug: "guides/latency-and-audio",
   title: "Latency and audio formats",
-  description: "Choose a sample rate and encoding, stream speech in chunks, and measure where the time goes in each turn.",
+  description: "Where the wait before a reply comes from, how to measure it, and which audio formats go in and out.",
+  section,
   blocks: [
-    p(
-      "A voice agent feels slow when the caller waits in silence. Most of that wait is the time from the end of their sentence to the first sound of the reply. This page covers the settings that affect it and how to measure it in your own setup.",
-    ),
-    note(
-      "Developer preview",
-      "These docs don't give latency figures. Timing depends on the provider, the model, the region and the network, so measure it in your own setup.",
-    ),
-    h2("Pick a sample rate and encoding"),
-    p(
-      "`sampleRate` and `encoding` describe the audio the session reads and writes. Set them to match what your transport carries.",
-    ),
+    p("The number callers feel is the gap between the end of their sentence and the start of the answer. It has four parts, and you can measure each one."),
+    h2("Where the time goes"),
     table(
-      ["Option", "Value", "Typical use"],
+      ["Part", "Set by", "How to shorten it"],
       [
-        ["`sampleRate`", "`8000`", "Phone calls, such as Twilio Media Streams"],
-        ["`sampleRate`", "`16000`", "Speech from microphones and browsers"],
-        ["`sampleRate`", "`24000`, `48000`", "Higher-fidelity output, such as audio played in an app"],
-        ["`encoding`", "`\"pcm16\"`", "Uncompressed 16-bit samples, the simplest to process"],
-        ["`encoding`", "`\"mulaw\"`", "Phone audio. Twilio sends and expects 8 kHz mu-law"],
-        ["`encoding`", "`\"opus\"`", "Compressed audio, for links where bandwidth matters"],
+        ["Waiting to be sure the caller is done", "`vad.silenceMs`, 700 ms by default", "Lower it, at the risk of cutting people off"],
+        ["Finishing the transcript", "The speech-to-text provider", "Use one that streams, so most of the work is done while the caller talks"],
+        ["Writing the reply", "Your handler", "Return a stream, and ask for a short first sentence"],
+        ["Producing the first audio", "The text-to-speech provider", "Use one that streams"],
       ],
     ),
+    h2("Measure it"),
+    p("The session emits `metrics` after every turn:"),
+    ts(`
+      import type { Session } from "voiceai-sdk";
+
+      export function logLatency(session: Session) {
+        session.on("metrics", ({ transcribeMs, replyMs, totalMs, stt, tts }) => {
+          console.log(\`\${stt}: \${transcribeMs} ms, reply with \${tts}: \${replyMs} ms, total: \${totalMs} ms\`);
+        });
+      }
+    `),
+    p("`totalMs` starts when the turn is judged finished, so add `silenceMs` to get what the caller waited. `replyMs` covers your handler and the first audio together."),
+    p("On a slow home connection we measured 2.6 to 3.6 seconds with Deepgram, silence included and with no language model in the loop. [Benchmarks](/docs/reference/benchmarks) has the details. Run this close to your providers and expect to do better."),
+    h2("Audio in"),
+    p("WAV files are recognized by their header. For raw audio, tell the session what it is getting:"),
+    table(
+      ["Option", "Values", "Default"],
+      [
+        ["`encoding`", "`pcm16` (16-bit little-endian) or `mulaw`", "`pcm16`"],
+        ["`sampleRate`", "`8000`, `16000`, `24000`, `48000`", "`16000`"],
+      ],
+    ),
+    p("These describe audio you pass to `transcribe` and `listen`, and the audio `speak` returns. A connected transport knows its own format, and the session converts between them."),
+    h2("Audio out"),
     ts(`
       import { createSession } from "voiceai-sdk";
-      import { cartesia } from "voiceai-sdk/cartesia";
       import { deepgram } from "voiceai-sdk/deepgram";
 
-      await using session = await createSession(
-        { stt: deepgram(), tts: cartesia() },
-        { sampleRate: 16000, encoding: "pcm16" },
-      );
+      await using session = await createSession(deepgram(), { sampleRate: 24000 });
+
+      const raw = await session.speak("Raw samples."); // pcm16, no header
+      const file = await session.speak("A playable file.", { format: "wav" });
+      const phone = await session.speak("For a phone line.", { format: "mulaw" });
+      console.log(raw.format, file.format, phone.format);
     `),
-    p(
-      "If a provider can't work in the format you ask for, `createSession` throws `VoiceError` with code `unsupported`. Which formats each provider accepts depends on the provider; see [Capabilities](/docs/reference/capabilities).",
-    ),
-    h2("Stream speech in chunks"),
-    p(
-      "Awaiting `speak` waits for the whole clip. Iterating it gives you `{ data, ms }` chunks as they arrive: `data` is audio bytes in the session's format, and `ms` is how much audio the chunk holds. Start playback with the first chunk instead of the last.",
-    ),
-    ts(`
-      const speech = session.speak("Your order shipped this morning and should arrive on Thursday.");
-
-      for await (const chunk of speech) {
-        player.send(chunk.data); // a WebSocket to whatever plays the audio
-        console.log(\`sent \${chunk.ms} ms of audio\`);
-      }
-    `),
-    p(
-      "Whether chunks arrive while the provider is still synthesizing depends on the provider; check `session.capabilities.streamingTts`. When the session is connected to a transport, `say` and `converse` send the audio for you.",
-    ),
-    h2("Start speaking before the reply is done"),
-    p(
-      "`speak` also accepts an `AsyncIterable<string>`. It sends text to the TTS provider as it arrives, so the first audio can come back while the model is still writing.",
-    ),
-    ts(`
-      import { streamText } from "ai";
-
-      const result = streamText({ model: "openai/gpt-5", prompt: "Explain our return policy in two sentences." });
-
-      for await (const chunk of session.speak(result.textStream)) {
-        player.send(chunk.data);
-      }
-    `),
-    p(
-      "`converse` does the same when your handler returns a stream. A handler that awaits the full text and returns a string makes the caller wait for the whole reply before hearing any of it.",
-    ),
-    h2("Measure where the time goes"),
-    p(
-      "Your handler runs when the final transcript is ready, and `speech.start` fires when the reply starts playing. The time between them is your part of the wait.",
-    ),
-    ts(`
-      import { streamText } from "ai";
-
-      let heardAt = 0;
-
-      session.on("speech.start", () => {
-        if (heardAt) console.log(\`first audio \${Math.round(performance.now() - heardAt)} ms after the transcript\`);
-      });
-
-      await session.converse((text, ctx) => {
-        heardAt = performance.now();
-        const result = streamText({
-          model: "openai/gpt-5",
-          messages: [...ctx.history, { role: "user", content: text }],
-          abortSignal: ctx.signal,
-        });
-        return result.textStream;
-      });
-    `),
-    p("That interval covers:"),
-    ul(
-      "Your handler, including any lookups it awaits before calling the model.",
-      "The model's time to its first words.",
-      "The TTS provider's time to its first audio.",
-    ),
-    p(
-      "It doesn't cover the `vad.silenceMs` wait before the transcript is final, or the network between your server and the listener. Add more `performance.now()` marks inside the handler to split it further.",
-    ),
-    h2("What to change first"),
-    ul(
-      "**Return a stream, not a string,** from your `converse` handler.",
-      "**Don't await slow work before the model call** if the model can start without it.",
-      "**Ask for a short first sentence.** Speech can only start once the model has written something to say.",
-      "**Tune `vad.silenceMs`.** Lower it if replies start late; raise it if the agent cuts callers off. See [Interruptions and barge-in](/docs/guides/interruptions).",
-      "**Compare providers on your own audio.** Response times depend on the provider and the region. See [Benchmarks](/docs/reference/benchmarks).",
-    ),
-    h2("Next steps"),
-    ul(
-      "[Audio streaming](/docs/concepts/audio-streaming): how audio moves through a session.",
-      "[Capabilities](/docs/reference/capabilities): which formats and streaming modes each provider supports.",
-    ),
+    p("Opus, MP3 and other compressed formats are refused with `unsupported`. Decode them before you pass them in."),
   ],
 };
 
 const cleanup: DocPage = {
   slug: "guides/cleanup",
   title: "Clean up sessions",
-  description: "Make sure every session closes, with scoped disposal, timeouts, a shutdown handler, and a sweep for sessions that leaked.",
+  description: "Make sure every session closes, so calls don't linger and cost money.",
+  section,
   blocks: [
-    p(
-      "A session holds a connection to the provider until it closes. A session you forget stays open until a timeout or the provider ends it. This page covers each way a session closes and how to find the ones that didn't.",
-    ),
-    h2("Scope sessions with `await using`"),
-    p(
-      "A session is an `AsyncDisposable`. Open it with `await using` and it closes when the block ends, whether the code returns or throws.",
-    ),
+    p("An open session can hold a connection to a paid service. There are three ways it closes: you close it, its scope ends, or a timeout does it."),
+    h2("Let the scope close it"),
     ts(`
       import { createSession } from "voiceai-sdk";
-      import { openai } from "voiceai-sdk/openai";
+      import { mock } from "voiceai-sdk/mock";
 
-      async function summarize(audio: Uint8Array) {
-        await using session = await createSession(openai());
-        const result = await session.transcribe(audio);
-        if (!result.ok) return null;
-        return result.text;
-      } // the session closes here, on every path
+      export async function transcribeOnce(audio: Uint8Array) {
+        await using session = await createSession(mock());
+        return session.transcribe(audio);
+      } // closed here, even if transcribe throws
     `),
-    p(
-      "Use `await using` whenever a session lives as long as one function or one connection. The exception is a keyed session a caller should be able to come back to; see [One session per caller](/docs/guides/per-caller-sessions).",
-    ),
-    h2("Close a session yourself"),
-    p(
-      "`session.close()` closes the session and releases the provider connection. It is idempotent: calling it on a session that is already closed, or closing, does nothing. You can call it from several places without tracking who got there first.",
-    ),
-    ts(`
-      await session.close();
-      await session.close(); // safe, does nothing
-    `),
-    p("After `close`, `converse` resolves, and calls that need the session fail with a `VoiceError` with code `closed`."),
-    h2("Set timeouts as a backstop"),
-    p("Timeouts close sessions that your code didn't. Set them on every session that isn't scoped with `await using`."),
-    table(
-      ["Option", "Closes the session when", "Use it for"],
-      [
-        ["`idleTimeoutMs`", "It has been idle for that long", "Keyed sessions waiting for a reconnect, and callers who leave"],
-        ["`timeoutMs`", "It has been open for that long, whatever is happening", "A hard limit on any one session"],
-      ],
-    ),
+    h2("Set timeouts on calls"),
     ts(`
       import { createSession } from "voiceai-sdk";
-      import { openai } from "voiceai-sdk/openai";
+      import { deepgram } from "voiceai-sdk/deepgram";
 
-      const session = await createSession(openai(), {
-        key: "caller:+15551234567",
-        idleTimeoutMs: 2 * 60 * 1000,
-        timeoutMs: 30 * 60 * 1000,
+      const session = await createSession(deepgram(), {
+        idleTimeoutMs: 60_000, // nothing heard or said for a minute
+        timeoutMs: 30 * 60_000, // no call is longer than this
       });
+      session.on("close", ({ reason }) => console.log("closed:", reason)); // "closed", "idle" or "timeout"
     `),
-    h2("Run code when a session closes"),
-    p(
-      "The `close` event fires however the session closed: `await using`, `close()`, a timeout, or the provider. It is the one place to record usage and remove the session from your own bookkeeping.",
-    ),
+    p("There are no timeouts by default. Set both for anything a stranger can start."),
+    h2("Close everything on shutdown"),
     ts(`
-      session.on("close", () => {
-        const { audioInMs, audioOutMs, characters } = session.usage();
-        console.log(\`session \${session.id} closed\`, { audioInMs, audioOutMs, characters });
-      });
-    `),
-    h2("Close sessions on shutdown"),
-    p(
-      "When your server stops, close the sessions it opened. Keep them in a set, remove each one on `close`, and close what is left on `SIGTERM`.",
-    ),
-    ts(`
-      import { createSession } from "voiceai-sdk";
-      import { openai } from "voiceai-sdk/openai";
-
-      type Session = Awaited<ReturnType<typeof createSession>>;
-      const open = new Set<Session>();
-
-      export async function startSession() {
-        const session = await createSession(openai(), { idleTimeoutMs: 60_000 });
-        open.add(session);
-        session.on("close", () => open.delete(session));
-        return session;
-      }
+      import { getSession, listSessions } from "voiceai-sdk";
+      import { deepgram } from "voiceai-sdk/deepgram";
 
       process.on("SIGTERM", async () => {
-        await Promise.allSettled([...open].map((session) => session.close()));
+        const provider = deepgram();
+        for (const { id } of await listSessions(provider)) {
+          await (await getSession(provider, id)).close();
+        }
         process.exit(0);
       });
     `),
-    p(
-      "Close only the sessions in your own set. `listSessions` can include sessions that other servers opened, and closing those would hang up on their callers. Because `close` is idempotent, a session that closes on its own during shutdown causes no error.",
-    ),
-    h2("Find leaked sessions"),
-    p(
-      "`listSessions` returns `{ id, key, startedAt, state }` for each live session. A session that has been open far longer than any call you expect has probably leaked.",
-    ),
-    ts(`
-      import { getSession, listSessions } from "voiceai-sdk";
-      import { openai } from "voiceai-sdk/openai";
-
-      const provider = openai();
-      const cutoff = Date.now() - 2 * 60 * 60 * 1000;
-
-      for (const info of await listSessions(provider)) {
-        if (new Date(info.startedAt).getTime() < cutoff) {
-          console.log("closing", info.id, info.key, info.state);
-          const session = await getSession(provider, info.id);
-          await session.close();
-        }
-      }
-    `),
-    p("To look without closing anything, use the CLI:"),
-    code(
-      "bash",
-      `
-      npx voiceai-sdk sessions list --provider openai
-    `,
-    ),
-    p(
-      "If you find leaks, set `timeoutMs` so no session can outlive your longest expected call, then find the code path that skipped `await using` or `close`.",
-    ),
-    h2("Next steps"),
+    p("`listSessions` returns every open session in this process that uses the provider, on its own or in a pipeline."),
+    h2("What closing does"),
     ul(
-      "[Lifecycle and cleanup](/docs/concepts/lifecycle-and-cleanup): the states a session moves through.",
-      "[Errors](/docs/reference/errors): what `closed` and the other error codes mean.",
+      "Stops any reply and any transcription in progress. Calls that were waiting fail with `closed`.",
+      "Disconnects the transport.",
+      "Leaves on-device models loaded, because other sessions use them. They don't keep your program running.",
     ),
   ],
 };
 
-export const guidePages: DocPage[] = [
-  giveYourAgentAVoice,
-  buildAPhoneAgent,
-  perCallerSessions,
-  interruptions,
-  testingWithMock,
-  latencyAndAudio,
-  cleanup,
-];
+export const guidePages: DocPage[] = [agentVoice, phoneAgent, offline, perCaller, interruptions, testing, latency, cleanup];

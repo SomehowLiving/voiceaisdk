@@ -24,7 +24,7 @@ export const NAV: NavItem[] = [
   link("Overview", "/docs", "home"),
   link("Install", "/docs/getting-started/installation", "package"),
   link("Quickstart", "/docs/getting-started/quickstart", "rocket"),
-  link("Choose a provider", "/docs/getting-started/choose-a-provider", "route"),
+  link("Choose where speech runs", "/docs/getting-started/choose-a-provider", "route"),
   {
     kind: "group",
     title: "Providers",
@@ -32,52 +32,24 @@ export const NAV: NavItem[] = [
     defaultOpen: true,
     items: [
       link("Compare providers", "/docs/providers", "table"),
-      link("Local (Whisper)", "/docs/providers/local", undefined, "local"),
-      link("OpenAI Realtime", "/docs/providers/openai", undefined, "openai"),
       link("Deepgram", "/docs/providers/deepgram", undefined, "deepgram"),
-      link("ElevenLabs", "/docs/providers/elevenlabs", undefined, "elevenlabs"),
-      link("Cartesia", "/docs/providers/cartesia", undefined, "cartesia"),
-      link("AssemblyAI", "/docs/providers/assemblyai", undefined, "assemblyai"),
-      link("Google Cloud", "/docs/providers/google", undefined, "google"),
-      link("Azure Speech", "/docs/providers/azure", undefined, "azure"),
-      link("AWS", "/docs/providers/aws", undefined, "aws"),
-      link("Gladia", "/docs/providers/gladia", undefined, "gladia"),
-      link("Speechmatics", "/docs/providers/speechmatics", undefined, "speechmatics"),
-      link("Rime", "/docs/providers/rime", undefined, "rime"),
+      link("Whisper and Moonshine", "/docs/providers/whisper", undefined, "whisper"),
+      link("Kokoro", "/docs/providers/kokoro", undefined, "kokoro"),
+      link("Silero", "/docs/providers/silero", undefined, "silero"),
       link("Mock", "/docs/providers/mock", "memory-stick"),
-      link("Community providers", "/docs/providers/community", "users"),
       link("Write a provider", "/docs/providers/custom", "plug"),
     ],
   },
   {
     kind: "group",
-    title: "Integrations",
-    icon: "blocks",
-    href: "/docs/integrations",
+    title: "Connect audio",
+    icon: "radio",
+    defaultOpen: true,
     items: [
-      link("All integrations", "/docs/integrations", "layout-grid"),
-      {
-        kind: "group",
-        title: "Agent frameworks",
-        icon: "bot",
-        defaultOpen: true,
-        items: [
-          link("AI SDK", "/docs/integrations/ai-sdk", undefined, "ai-sdk"),
-          link("Mastra", "/docs/integrations/mastra", undefined, "mastra"),
-          link("OpenAI Agents", "/docs/integrations/openai-agents", undefined, "openai-agents"),
-          link("MCP", "/docs/integrations/mcp", "plug"),
-        ],
-      },
-      {
-        kind: "group",
-        title: "Transports",
-        icon: "radio",
-        defaultOpen: true,
-        items: [
-          link("Twilio", "/docs/integrations/twilio", undefined, "twilio"),
-          link("LiveKit", "/docs/integrations/livekit", undefined, "livekit"),
-        ],
-      },
+      link("Transports", "/docs/integrations", "layout-grid"),
+      link("Twilio", "/docs/integrations/twilio", undefined, "twilio"),
+      link("WebSocket", "/docs/integrations/websocket", "network"),
+      link("Browser", "/docs/integrations/browser", "mic"),
     ],
   },
   {
@@ -87,6 +59,7 @@ export const NAV: NavItem[] = [
     items: [
       link("Give your agent a voice", "/docs/guides/give-your-agent-a-voice"),
       link("Build a phone agent", "/docs/guides/build-a-phone-agent"),
+      link("Run without the cloud", "/docs/guides/run-offline"),
       link("One session per caller", "/docs/guides/per-caller-sessions"),
       link("Interruptions and barge-in", "/docs/guides/interruptions"),
       link("Test with mock()", "/docs/guides/testing-with-mock"),
@@ -100,6 +73,7 @@ export const NAV: NavItem[] = [
     icon: "shapes",
     items: [
       link("How it works", "/docs/concepts/how-it-works"),
+      link("Placement and fallback", "/docs/concepts/placement-and-fallback"),
       link("Sessions and keys", "/docs/concepts/sessions-and-keys"),
       link("Speech-to-text", "/docs/concepts/speech-to-text"),
       link("Text-to-speech", "/docs/concepts/text-to-speech"),
@@ -113,17 +87,14 @@ export const NAV: NavItem[] = [
     icon: "library",
     items: [
       link("Session API", "/docs/reference/session"),
-      link("CLI", "/docs/reference/cli"),
-      link("Native API", "/docs/reference/native"),
-      link("Agent tools", "/docs/reference/agent-tools"),
       link("Errors", "/docs/reference/errors"),
       link("Capabilities", "/docs/reference/capabilities"),
       link("Benchmarks", "/docs/reference/benchmarks"),
       link("Security", "/docs/reference/security"),
       link("FAQ", "/docs/reference/faq"),
+      link("What is not built yet", "/docs/reference/roadmap"),
     ],
   },
-  link("Upgrade from 0.2", "/docs/upgrade-from-0-2", "arrow-up-circle"),
 ];
 
 // Every page in sidebar order, for previous/next links. Duplicate hrefs keep their first position.
@@ -153,7 +124,7 @@ export function flatLinks(items: NavItem[] = NAV): NavLink[] {
 // The top-level group a page belongs to, used for search filters.
 export function sectionOf(href: string): string {
   if (href.startsWith("/docs/providers")) return "Providers";
-  if (href.startsWith("/docs/integrations")) return "Integrations";
+  if (href.startsWith("/docs/integrations")) return "Connect audio";
   if (href.startsWith("/docs/guides")) return "Guides";
   if (href.startsWith("/docs/concepts")) return "Concepts";
   if (href.startsWith("/docs/reference")) return "Reference";

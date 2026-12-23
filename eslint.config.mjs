@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // The SDK package has its own TypeScript config and tests.
+    "packages/**",
   ]),
 ]);
 

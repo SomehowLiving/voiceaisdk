@@ -1,0 +1,82 @@
+{
+  "name": "voiceai-sdk",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "description": "One voice-agent API whose stages run on the user's device, on your server, or at a cloud provider, with automatic fallback.",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./audio": {
+      "types": "./dist/audio/index.d.ts",
+      "default": "./dist/audio/index.js"
+    },
+    "./provider": {
+      "types": "./dist/provider/index.d.ts",
+      "default": "./dist/provider/index.js"
+    },
+    "./provider/testing": {
+      "types": "./dist/provider/testing.d.ts",
+      "default": "./dist/provider/testing.js"
+    },
+    "./mock": {
+      "types": "./dist/providers/mock.d.ts",
+      "default": "./dist/providers/mock.js"
+    },
+    "./deepgram": {
+      "types": "./dist/providers/deepgram.d.ts",
+      "default": "./dist/providers/deepgram.js"
+    },
+    "./device": {
+      "types": "./dist/device/index.d.ts",
+      "default": "./dist/device/index.js"
+    },
+    "./ws": {
+      "types": "./dist/transports/ws.d.ts",
+      "default": "./dist/transports/ws.js"
+    },
+    "./twilio": {
+      "types": "./dist/transports/twilio.d.ts",
+      "default": "./dist/transports/twilio.js"
+    },
+    "./browser": {
+      "types": "./dist/transports/browser.d.ts",
+      "default": "./dist/transports/browser.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.ts",
+    "test:bun": "bun test test"
+  },
+  "peerDependencies": {
+    "@huggingface/transformers": ">=3.0.0",
+    "kokoro-js": ">=1.2.0",
+    "onnxruntime-node": ">=1.18.0",
+    "onnxruntime-web": "*"
+  },
+  "peerDependenciesMeta": {
+    "@huggingface/transformers": {
+      "optional": true
+    },
+    "kokoro-js": {
+      "optional": true
+    },
+    "onnxruntime-node": {
+      "optional": true
+    },
+    "onnxruntime-web": {
+      "optional": true
+    }
+  }
+}

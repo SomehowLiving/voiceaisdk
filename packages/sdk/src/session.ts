@@ -1,0 +1,1319 @@
+import { decodeClip, iterateBytes, readAllBytes, StreamDecoder, type AudioInput, type AudioStream, type Encoding } from "./audio/input.ts";
+import { concatPcm, msToSamples, samplesToMs } from "./audio/pcm.ts";
+import { resample, Resampler } from "./audio/resample.ts";
+import { isAbortError, toVoiceError, VoiceError } from "./errors.ts";
+import { StageSlot, type StageInput } from "./placement.ts";
+import { Speech, type SpeakResult, type SpeechFormat, type SynthChunk } from "./speech.ts";
+import type { Transport } from "./transport.ts";
+import type {
+  Capabilities,
+  Placement,
+  PlacementEvent,
+  Provider,
+  ProviderContext,
+  ProviderTranscript,
+  StageName,
+  TranscriptEvent,
+  VadModel,
+  Word,
+} from "./types.ts";
+import { AsyncQueue, anySignal, isAsyncIterable, makeId, now, raceAbort } from "./util/async.ts";
+import { Emitter } from "./util/emitter.ts";
+import { heardPrefix, SentenceChunker } from "./util/sentences.ts";
+import { energyVad, SpeechSegmenter } from "./vad.ts";
+
+export interface VadOptions {
+  /** Silence that ends a caller's turn. Default 700 ms. */
+  silenceMs?: number;
+  /** Speech must last this long to count as a turn (and to interrupt a reply). Default 200 ms. */
+  minSpeechMs?: number;
+  /** Speech probability threshold, 0 to 1. Default 0.5. */
+  threshold?: number;
+}
+
+export interface SessionOptions {
+  /** Your own identifier. `createSession` returns the live session with the same key, if any. */
+  key?: string;
+  language?: string;
+  /** Default voice for speech. Every TTS provider in the session must support voices. */
+  voice?: string;
+  /** Sample rate of raw audio you pass in and of audio you get back. Default 16000. */
+  sampleRate?: 8000 | 16000 | 24000 | 48000;
+  /** Encoding of raw audio you pass to `transcribe` and `listen`. WAV input is detected automatically. */
+  encoding?: Encoding;
+  /** Turn detection. `false` relies on the STT provider's own end-of-utterance detection. */
+  vad?: VadOptions | false;
+  /** Whether caller speech cuts off a reply (barge-in). Default true. */
+  interruptions?: boolean;
+  /** Hard limit on how long the session stays open. */
+  timeoutMs?: number;
+  /** Closes the session after this long with no audio in or out. */
+  idleTimeoutMs?: number;
+  metadata?: Record<string, string>;
+}
+
+/** A session made of separate providers per stage. Each value may be an ordered fallback list. */
+export interface Pipeline {
+  stt?: StageInput;
+  tts?: StageInput;
+  vad?: StageInput;
+}
+
+export type SessionInput = Provider | Pipeline;
+
+export interface TranscribeOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  language?: string;
+}
+
+export interface TranscribeResult {
+  ok: boolean;
+  text: string;
+  words: Word[];
+  language: string | undefined;
+  durationMs: number;
+  reason?: "no_speech" | "timeout" | "unsupported_audio";
+  /** The provider that produced the result. */
+  provider?: string;
+}
+
+export interface SpeakOptions {
+  voice?: string;
+  speed?: number;
+  format?: SpeechFormat | "opus";
+  signal?: AbortSignal;
+}
+
+export interface HistoryItem {
+  role: "user" | "assistant";
+  text: string;
+  /** For assistant turns: the caller talked over the reply, and `text` holds only what they heard. */
+  interrupted?: boolean;
+}
+
+export interface TurnContext {
+  /** Aborts when the caller talks over the reply or the session closes. */
+  signal: AbortSignal;
+  /** Earlier turns, oldest first. Interrupted replies hold only the words the caller heard. */
+  history: readonly HistoryItem[];
+  session: Session;
+}
+
+export type TurnReply = string | AsyncIterable<string> | null | undefined | void;
+export type TurnHandler = (text: string, ctx: TurnContext) => TurnReply | Promise<TurnReply>;
+
+export interface TurnMetrics {
+  turn: number;
+  /** Caller stopped talking → final transcript. */
+  transcribeMs: number;
+  /** Final transcript → first audio queued for the caller. */
+  replyMs: number | undefined;
+  /** Caller stopped talking → first audio queued. The number callers feel. */
+  totalMs: number | undefined;
+  stt: string | undefined;
+  tts: string | undefined;
+}
+
+export type CloseReason = "closed" | "timeout" | "idle";
+
+export interface SessionEvents {
+  transcript: TranscriptEvent;
+  interrupt: { heard: string; text: string };
+  "speech.start": { id: string; text: string };
+  "speech.end": { id: string; interrupted: boolean; heard: string; text: string; durationMs: number };
+  error: VoiceError;
+  close: { reason: CloseReason };
+  placement: PlacementEvent;
+  metrics: TurnMetrics;
+}
+
+export type SessionState = "connecting" | "open" | "closing" | "closed";
+
+export interface StagePlacement {
+  provider: string;
+  placement: Placement;
+  candidates: string[];
+  skipped?: { provider: string; reason: string }[];
+}
+
+const OPTION_KEYS = new Set([
+  "key",
+  "language",
+  "voice",
+  "sampleRate",
+  "encoding",
+  "vad",
+  "interruptions",
+  "timeoutMs",
+  "idleTimeoutMs",
+  "metadata",
+]);
+const SAMPLE_RATES = [8000, 16000, 24000, 48000];
+
+interface ActiveSpeech {
+  id: string;
+  controller: AbortController;
+  /** `done` once the whole sentence has been synthesized, so `end` is its real length. */
+  segments: { text: string; start: number; end: number; done: boolean }[];
+  started: boolean;
+  interrupted: boolean;
+  heard: string;
+}
+
+interface Reply {
+  controller: AbortController;
+  speech?: ActiveSpeech;
+}
+
+interface PlayResult {
+  id: string;
+  started: boolean;
+  interrupted: boolean;
+  text: string;
+  heard: string;
+  durationMs: number;
+  firstAudioAt: number | undefined;
+}
+
+const registry = new Map<string, Session>();
+
+export class Session implements AsyncDisposable {
+  readonly id: string;
+  readonly key: string | undefined;
+  /** A name like `"deepgram"`, or the stage providers joined with `+` for a pipeline. */
+  readonly provider: string;
+  readonly startedAt: Date;
+  readonly metadata: Readonly<Record<string, string>>;
+  readonly sampleRate: number;
+  readonly encoding: Encoding;
+  readonly language: string | undefined;
+  readonly voice: string | undefined;
+
+  readonly #stages: Partial<Record<StageName, StageSlot>> = {};
+  readonly #emitter = new Emitter<SessionEvents>();
+  readonly #closer = new AbortController();
+  readonly #vadOptions: VadOptions | false;
+  readonly #interruptions: boolean;
+  readonly #timeoutMs: number | undefined;
+  readonly #idleTimeoutMs: number | undefined;
+  readonly #skipped = new Map<StageName, { provider: string; reason: string }[]>();
+  #state: SessionState = "connecting";
+  #closing: Promise<void> | undefined;
+  #transport: Transport | undefined;
+  #conversing = false;
+  #reply: Reply | undefined;
+  #active: ActiveSpeech | undefined;
+  #carry: string | undefined;
+  #history: HistoryItem[] = [];
+  #turns = 0;
+  #usage = { audioInMs: 0, audioOutMs: 0, characters: 0 };
+  #hardTimer: ReturnType<typeof setTimeout> | undefined;
+  #idleTimer: ReturnType<typeof setTimeout> | undefined;
+
+  private constructor(input: SessionInput, options: SessionOptions) {
+    this.id = makeId("ses");
+    this.key = options.key;
+    this.startedAt = new Date();
+    this.metadata = Object.freeze({ ...options.metadata });
+    this.sampleRate = options.sampleRate ?? 16000;
+    this.encoding = options.encoding ?? "pcm16";
+    this.language = options.language;
+    this.voice = options.voice;
+    this.#vadOptions = options.vad === false ? false : { ...options.vad };
+    this.#interruptions = options.interruptions ?? true;
+    this.#timeoutMs = options.timeoutMs;
+    this.#idleTimeoutMs = options.idleTimeoutMs;
+
+    const emit = (event: PlacementEvent) => {
+      if (event.skipped) this.#skipped.set(event.stage, event.skipped);
+      this.#emitter.emit("placement", event);
+    };
+    const pipeline = toPipeline(input);
+    for (const stage of ["vad", "stt", "tts"] as const) {
+      const candidates = pipeline[stage];
+      if (candidates) this.#stages[stage] = new StageSlot(stage, candidates, emit);
+    }
+    if (!this.#stages.stt && !this.#stages.tts) {
+      throw new VoiceError("unsupported", { message: "A session needs at least a speech-to-text or a text-to-speech provider" });
+    }
+    this.provider = isProvider(input) ? input.name : [...new Set(this.#allProviders().map((p) => p.name))].join("+");
+    validateOptions(options, this.#stages);
+  }
+
+  /** @internal Use `createSession`. */
+  static async create(input: SessionInput, options: SessionOptions = {}): Promise<Session> {
+    const session = new Session(input, options);
+    try {
+      for (const slot of Object.values(session.#stages)) await slot.init();
+    } catch (error) {
+      session.#state = "closed";
+      throw error;
+    }
+    session.#state = "open";
+    session.#armTimers();
+    registry.set(session.id, session);
+    return session;
+  }
+
+  // ---------------------------------------------------------------- state
+
+  get state(): SessionState {
+    return this.#state;
+  }
+
+  get closed(): boolean {
+    return this.#state === "closing" || this.#state === "closed";
+  }
+
+  /** What the session can do with the providers it is using right now. Can change after a fallback. */
+  get capabilities(): Capabilities {
+    const stt = this.#stages.stt?.ready ? this.#stages.stt.current : undefined;
+    const tts = this.#stages.tts?.ready ? this.#stages.tts.current : undefined;
+    return {
+      streamingStt: !!stt?.listen && stt.capabilities.streamingStt,
+      streamingTts: !!tts && tts.capabilities.streamingTts,
+      speechToSpeech: this.#allProviders().some((p) => p.capabilities.speechToSpeech),
+      wordTimings: !!stt?.capabilities.wordTimings,
+      diarization: !!stt?.capabilities.diarization,
+      // The session stops and clears its own playback, so any session that speaks can be interrupted.
+      interruptions: !!tts,
+      voices: !!tts?.capabilities.voices,
+    };
+  }
+
+  /** Which provider each stage is using, and where it runs. */
+  get placement(): Partial<Record<StageName, StagePlacement>> {
+    const out: Partial<Record<StageName, StagePlacement>> = {};
+    for (const [stage, slot] of Object.entries(this.#stages) as [StageName, StageSlot][]) {
+      if (!slot.ready) continue;
+      const skipped = this.#skipped.get(stage);
+      out[stage] = {
+        provider: slot.current.name,
+        placement: slot.current.placement,
+        candidates: slot.candidates.map((p) => p.name),
+        ...(skipped ? { skipped } : {}),
+      };
+    }
+    return out;
+  }
+
+  /** The main provider's own client or model. */
+  get native(): unknown {
+    const stt = this.#stages.stt?.ready ? this.#stages.stt.current : undefined;
+    const tts = this.#stages.tts?.ready ? this.#stages.tts.current : undefined;
+    return stt?.native ?? tts?.native;
+  }
+
+  /** Provider-specific helpers, keyed by provider name. */
+  get ext(): Record<string, Record<string, unknown>> {
+    const out: Record<string, Record<string, unknown>> = {};
+    for (const p of this.#allProviders()) if (p.ext) out[p.name] = p.ext;
+    return out;
+  }
+
+  get history(): readonly HistoryItem[] {
+    return this.#history;
+  }
+
+  usage(): { audioInMs: number; audioOutMs: number; characters: number } {
+    return {
+      audioInMs: Math.round(this.#usage.audioInMs),
+      audioOutMs: Math.round(this.#usage.audioOutMs),
+      characters: this.#usage.characters,
+    };
+  }
+
+  on<K extends keyof SessionEvents>(event: K, listener: (payload: SessionEvents[K]) => void): () => void {
+    return this.#emitter.on(event, listener);
+  }
+
+  off<K extends keyof SessionEvents>(event: K, listener: (payload: SessionEvents[K]) => void): void {
+    this.#emitter.off(event, listener);
+  }
+
+  // ---------------------------------------------------------------- speech to text
+
+  /** Transcribes a whole clip. Finding no speech resolves `ok: false` instead of throwing. */
+  async transcribe(audio: AudioInput, options: TranscribeOptions = {}): Promise<TranscribeResult> {
+    this.#assertOpen();
+    const slot = this.#requireStage("stt");
+    const language = options.language ?? this.language;
+    const fail = (reason: TranscribeResult["reason"], durationMs = 0): TranscribeResult => ({
+      ok: false,
+      text: "",
+      words: [],
+      language,
+      durationMs,
+      reason,
+    });
+
+    let clip: { pcm: Int16Array; sampleRate: number };
+    try {
+      clip = decodeClip(await readAllBytes(audio), { encoding: this.encoding, sampleRate: this.sampleRate });
+    } catch (error) {
+      if (VoiceError.is(error, "invalid_audio")) return fail("unsupported_audio");
+      throw error;
+    }
+    const durationMs = samplesToMs(clip.pcm.length, clip.sampleRate);
+    if (!clip.pcm.length) return fail("no_speech");
+    this.#touch();
+    this.#usage.audioInMs += durationMs;
+
+    const timeout = options.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined;
+    const signal = anySignal(options.signal, timeout, this.#closer.signal);
+    try {
+      const used: { provider?: Provider } = {};
+      const result = await slot.run(async (provider) => {
+        used.provider = provider;
+        return this.#transcribeWith(provider, clip.pcm, clip.sampleRate, language, signal);
+      }, signal);
+      const text = result.text.trim();
+      if (!text) return { ...fail("no_speech", durationMs), provider: used.provider?.name };
+      return {
+        ok: true,
+        text,
+        words: result.words ?? [],
+        language: result.language ?? language,
+        durationMs,
+        provider: used.provider?.name,
+      };
+    } catch (error) {
+      if (timeout?.aborted && !this.#closer.signal.aborted && !options.signal?.aborted) return fail("timeout", durationMs);
+      throw this.#rethrow(error);
+    }
+  }
+
+  /**
+   * Streaming speech to text. Yields partial and final transcripts while audio arrives. Providers that
+   * only transcribe whole clips still work: the session splits the stream at pauses and transcribes each part.
+   */
+  async *listen(stream: AudioStream, options: { signal?: AbortSignal; language?: string } = {}): AsyncGenerator<TranscriptEvent> {
+    this.#assertOpen();
+    const slot = this.#requireStage("stt");
+    // Aborted when the caller stops iterating, so the input pump and provider stream shut down.
+    const stop = new AbortController();
+    const signal = anySignal(options.signal, this.#closer.signal, stop.signal);
+    const language = options.language ?? this.language;
+    const decoder = new StreamDecoder({ encoding: this.encoding, sampleRate: this.sampleRate });
+
+    // Decoded audio goes to whichever provider is current; after a fallback the next one gets the rest.
+    let target = new AsyncQueue<Int16Array>();
+    let inputDone = false;
+    let inputError: unknown;
+    const pump = (async () => {
+      try {
+        for await (const bytes of iterateBytes(stream)) {
+          if (signal.aborted) break;
+          const pcm = decoder.push(bytes);
+          if (!pcm.length) continue;
+          this.#touch();
+          this.#usage.audioInMs += samplesToMs(pcm.length, decoder.sampleRate ?? this.sampleRate);
+          target.push(pcm);
+        }
+      } catch (error) {
+        inputError = error;
+      } finally {
+        inputDone = true;
+        target.end(inputError);
+      }
+    })();
+
+    let provider = slot.current;
+    try {
+      for (;;) {
+        try {
+          const rate = decoder.sampleRate ?? this.sampleRate;
+          for await (const event of this.#listenWith(provider, target, () => decoder.sampleRate ?? rate, language, signal)) {
+            this.#emitter.emit("transcript", event);
+            yield event;
+          }
+          return;
+        } catch (thrown) {
+          if (signal.aborted || isAbortError(thrown) || thrown === inputError) throw this.#rethrow(thrown);
+          const error = toVoiceError(thrown, provider.name) as VoiceError;
+          const next = inputDone ? undefined : await slot.fallBack(provider, error);
+          if (!next || next === provider) throw error;
+          provider = next;
+          const fresh = new AsyncQueue<Int16Array>();
+          target = fresh;
+          if (inputDone) fresh.end(inputError);
+        }
+      }
+    } finally {
+      stop.abort();
+      target.end();
+      // The pump exits at its next chunk. Waiting here could hang on an input stream that never ends.
+      void pump;
+    }
+  }
+
+  // ---------------------------------------------------------------- text to speech
+
+  /** Synthesizes speech. `text` may be a string or a stream of text, such as LLM output. */
+  speak(text: string | AsyncIterable<string>, options: SpeakOptions = {}): Speech {
+    this.#assertOpen();
+    this.#requireStage("tts");
+    const format = options.format ?? "pcm16";
+    if (format === "opus") {
+      throw new VoiceError("unsupported", { message: 'The SDK cannot encode "opus" yet. Use "pcm16", "wav" or "mulaw".' });
+    }
+    if (options.voice !== undefined && !this.capabilities.voices) {
+      throw new VoiceError("unsupported", { provider: this.#stages.tts!.current.name, message: "This provider does not let you choose a voice" });
+    }
+    const controller = new AbortController();
+    const signal = anySignal(controller.signal, options.signal, this.#closer.signal);
+    return new Speech(makeId("sp"), this.#synthesize(text, { voice: options.voice, speed: options.speed }, signal), {
+      sampleRate: this.sampleRate,
+      format,
+      controller,
+    });
+  }
+
+  /**
+   * Speaks into the connected transport and resolves when the caller has heard it (or talked over it).
+   * Without a transport it resolves with the synthesized audio. Interpolated values are spoken as plain text.
+   */
+  say(strings: TemplateStringsArray, ...values: unknown[]): Promise<SpeakResult> {
+    let text = "";
+    strings.forEach((part, i) => {
+      text += part;
+      if (i < values.length) text += String(values[i]);
+    });
+    return this.#sayText(text);
+  }
+
+  async #sayText(text: string): Promise<SpeakResult> {
+    this.#assertOpen();
+    this.#requireStage("tts");
+    if (!this.#transport) {
+      const id = makeId("sp");
+      const speech = new Speech(id, this.#synthesize(text, {}, this.#closer.signal), {
+        sampleRate: this.sampleRate,
+        format: "pcm16",
+        controller: new AbortController(),
+      });
+      this.#emitter.emit("speech.start", { id, text });
+      const result = await speech.then(undefined, (error) => Promise.reject(this.#rethrow(error)));
+      this.#emitter.emit("speech.end", { id, interrupted: false, heard: result.text, text: result.text, durationMs: result.durationMs });
+      return result;
+    }
+    const played = await this.#play(text, this.#closer.signal);
+    return {
+      ok: !played.interrupted && played.started,
+      audio: new Uint8Array(0),
+      durationMs: played.durationMs,
+      characters: played.text.length,
+      sampleRate: this.#transport?.outputSampleRate ?? this.sampleRate,
+      format: "pcm16",
+      text: played.heard,
+    };
+  }
+
+  /** Stops the current reply now and drops queued audio. */
+  interrupt(): void {
+    this.#cut();
+  }
+
+  pause(): never {
+    throw new VoiceError("unsupported", { provider: this.provider, message: "pause() is not supported by this session" });
+  }
+
+  resume(): never {
+    throw new VoiceError("unsupported", { provider: this.provider, message: "resume() is not supported by this session" });
+  }
+
+  // ---------------------------------------------------------------- conversations
+
+  /** Attaches audio in and out. One transport at a time; a new one can attach after the last disconnects. */
+  connect(transport: Transport): void {
+    this.#assertOpen();
+    if (this.#transport) throw new VoiceError("unsupported", { message: "This session already has a transport" });
+    this.#transport = transport;
+    this.#touch();
+  }
+
+  /**
+   * Runs the turn loop: listens for the caller, calls `handler` with each final transcript, and speaks
+   * the reply. Resolves when the transport disconnects or the session closes.
+   */
+  async converse(handler?: TurnHandler): Promise<void> {
+    this.#assertOpen();
+    if (!handler) {
+      throw new VoiceError("unsupported", {
+        provider: this.provider,
+        message: "converse() needs a handler unless the provider is speech-to-speech",
+      });
+    }
+    if (this.#conversing) throw new VoiceError("unsupported", { message: "converse() is already running on this session" });
+    this.#requireStage("stt");
+    this.#conversing = true;
+    try {
+      if (this.#transport) {
+        await this.#runTransport(handler, this.#transport);
+        return;
+      }
+      const scripted = this.#stages.stt!.current.scriptedTurns?.();
+      if (!scripted) {
+        throw new VoiceError("unsupported", { message: "converse() needs a transport. Call session.connect(transport) first." });
+      }
+      for await (const text of scripted) {
+        if (this.closed) break;
+        this.#emitter.emit("transcript", { type: "final", text, startMs: 0, endMs: 0 });
+        await this.#respond(handler, text, now());
+      }
+    } finally {
+      this.#conversing = false;
+    }
+  }
+
+  // ---------------------------------------------------------------- lifecycle
+
+  /** Closes the session and releases provider connections. Safe to call more than once. */
+  close(): Promise<void> {
+    return this.#close("closed");
+  }
+
+  [Symbol.asyncDispose](): Promise<void> {
+    return this.close();
+  }
+
+  #close(reason: CloseReason): Promise<void> {
+    if (this.#closing) return this.#closing;
+    this.#closing = (async () => {
+      this.#state = "closing";
+      clearTimeout(this.#hardTimer);
+      clearTimeout(this.#idleTimer);
+      this.#closer.abort(new VoiceError("closed", { provider: this.provider }));
+      this.#reply?.controller.abort();
+      this.#active?.controller.abort();
+      const transport = this.#transport;
+      this.#transport = undefined;
+      try {
+        await transport?.close();
+      } catch {
+        // The transport may already be gone.
+      }
+      await Promise.allSettled(this.#allProviders().map(async (p) => p.close?.()));
+      registry.delete(this.id);
+      this.#state = "closed";
+      this.#emitter.emit("close", { reason });
+      this.#emitter.removeAll();
+    })();
+    return this.#closing;
+  }
+
+  #armTimers(): void {
+    if (this.#timeoutMs) {
+      this.#hardTimer = setTimeout(() => void this.#close("timeout"), this.#timeoutMs);
+      unref(this.#hardTimer);
+    }
+    this.#touch();
+  }
+
+  #touch(): void {
+    if (!this.#idleTimeoutMs || this.closed) return;
+    clearTimeout(this.#idleTimer);
+    this.#idleTimer = setTimeout(() => void this.#close("idle"), this.#idleTimeoutMs);
+    unref(this.#idleTimer);
+  }
+
+  #assertOpen(): void {
+    if (this.#state !== "open") throw new VoiceError("closed", { provider: this.provider });
+  }
+
+  #rethrow(error: unknown): unknown {
+    if (this.#closer.signal.aborted) return new VoiceError("closed", { provider: this.provider, cause: error });
+    return error;
+  }
+
+  #requireStage(stage: StageName): StageSlot {
+    const slot = this.#stages[stage];
+    if (!slot) {
+      const what = stage === "stt" ? "speech-to-text" : stage === "tts" ? "text-to-speech" : "voice activity detection";
+      throw new VoiceError("unsupported", { provider: this.provider, message: `This session has no ${what} provider` });
+    }
+    return slot;
+  }
+
+  #allProviders(): Provider[] {
+    const seen = new Set<Provider>();
+    for (const slot of Object.values(this.#stages)) for (const p of slot.candidates) seen.add(p);
+    return [...seen];
+  }
+
+  // ---------------------------------------------------------------- stage plumbing
+
+  async #transcribeWith(
+    provider: Provider,
+    pcm: Int16Array,
+    rate: number,
+    language: string | undefined,
+    signal: AbortSignal,
+  ): Promise<ProviderTranscript> {
+    const target = pickRate(provider.sampleRates?.input, rate);
+    const audio = resample(pcm, rate, target);
+    const ctx: ProviderContext = { signal, sampleRate: target, encoding: "pcm16", language };
+    if (provider.transcribe) return raceAbort(provider.transcribe(audio, ctx), signal);
+    // A provider with only `listen`: stream the clip and join the finals.
+    const parts: string[] = [];
+    const words: Word[] = [];
+    async function* once() {
+      yield audio;
+    }
+    for await (const event of provider.listen!(once(), ctx)) {
+      if (event.type === "final" && event.text.trim()) {
+        parts.push(event.text.trim());
+        if (event.words) words.push(...event.words);
+      }
+    }
+    return { text: parts.join(" "), words };
+  }
+
+  /** Streams audio into a provider, or segments it at pauses for providers that only transcribe clips. */
+  async *#listenWith(
+    provider: Provider,
+    source: AsyncIterable<Int16Array>,
+    sourceRate: () => number,
+    language: string | undefined,
+    signal: AbortSignal,
+  ): AsyncGenerator<TranscriptEvent> {
+    if (provider.listen) {
+      const target = pickRate(provider.sampleRates?.input, sourceRate());
+      let resampler: Resampler | undefined;
+      async function* converted() {
+        for await (const pcm of source) {
+          resampler ??= new Resampler(sourceRate(), target);
+          yield resampler.process(pcm);
+        }
+      }
+      yield* provider.listen(converted(), { signal, sampleRate: target, encoding: "pcm16", language });
+      return;
+    }
+    const model = await this.#vadModel(signal);
+    const segmenter = new SpeechSegmenter(model, this.#vadOptions || {});
+    let toVad: Resampler | undefined;
+    let buffer: Int16Array[] = [];
+    let preroll: Int16Array[] = [];
+    let offset = 0;
+    let startSample = 0;
+    const prerollSamples = msToSamples(400, model.sampleRate);
+    const transcribe = async (chunks: Int16Array[], start: number): Promise<TranscriptEvent | undefined> => {
+      const pcm = concatPcm(chunks);
+      const result = await this.#transcribeWith(provider, pcm, model.sampleRate, language, signal);
+      const text = result.text.trim();
+      if (!text) return undefined;
+      return {
+        type: "final",
+        text,
+        startMs: samplesToMs(start, model.sampleRate),
+        endMs: samplesToMs(start + pcm.length, model.sampleRate),
+        ...(result.words?.length ? { words: result.words } : {}),
+      };
+    };
+    for await (const chunk of source) {
+      toVad ??= new Resampler(sourceRate(), model.sampleRate);
+      const pcm = toVad.process(chunk);
+      if (segmenter.speaking) buffer.push(pcm);
+      else {
+        preroll.push(pcm);
+        preroll = keepLast(preroll, prerollSamples);
+      }
+      const before = offset;
+      offset += pcm.length;
+      for (const event of await segmenter.push(pcm)) {
+        if (event.type === "start") {
+          startSample = Math.max(0, before - sum(preroll) + pcm.length);
+          buffer = preroll;
+          preroll = [];
+        } else {
+          const result = await transcribe(buffer, startSample);
+          buffer = [];
+          if (result) yield result;
+        }
+      }
+    }
+    if (buffer.length) {
+      const result = await transcribe(buffer, startSample);
+      if (result) yield result;
+    }
+  }
+
+  async #vadModel(signal: AbortSignal): Promise<VadModel> {
+    const slot = this.#stages.vad;
+    if (!slot) return energyVad();
+    return slot.run(async (provider) => provider.vad!({ signal }), signal);
+  }
+
+  async *#synthesize(
+    source: string | AsyncIterable<string>,
+    options: { voice?: string; speed?: number; onSentenceDone?: (index: number) => void },
+    signal: AbortSignal,
+  ): AsyncGenerator<SynthChunk> {
+    const slot = this.#requireStage("tts");
+    let index = 0;
+    for await (const segment of segmentText(source, signal)) {
+      if (signal.aborted) return;
+      this.#usage.characters += segment.length;
+      let provider = slot.current;
+      let emitted = false;
+      for (;;) {
+        try {
+          const rate = pickRate(provider.sampleRates?.output, this.sampleRate);
+          const resampler = new Resampler(rate, this.sampleRate);
+          const output = provider.speak!(segment, {
+            signal,
+            sampleRate: rate,
+            encoding: "pcm16",
+            language: this.language,
+            voice: options.voice ?? this.voice,
+            speed: options.speed,
+          });
+          if (isAsyncIterable<Int16Array>(output)) {
+            for await (const pcm of output) {
+              if (signal.aborted) return;
+              const converted = resampler.process(pcm);
+              if (!converted.length) continue;
+              emitted = true;
+              this.#countOut(converted.length);
+              yield { pcm: converted, text: segment, index };
+            }
+          } else {
+            const converted = resampler.process(await raceAbort(Promise.resolve(output), signal));
+            emitted = true;
+            this.#countOut(converted.length);
+            yield { pcm: converted, text: segment, index };
+          }
+          options.onSentenceDone?.(index);
+          break;
+        } catch (thrown) {
+          if (signal.aborted || isAbortError(thrown)) return;
+          const error = toVoiceError(thrown, provider.name) as VoiceError;
+          if (error.code === "closed" || error.code === "invalid_audio") throw error;
+          const next = await slot.fallBack(provider, error);
+          if (!next || next === provider) throw error;
+          if (emitted) {
+            // Part of this sentence already played; carry on with the next sentence on the new provider.
+            this.#emitter.emit("error", error);
+            break;
+          }
+          provider = next;
+        }
+      }
+      index++;
+    }
+  }
+
+  #countOut(samples: number): void {
+    this.#usage.audioOutMs += (samples / this.sampleRate) * 1000;
+    this.#touch();
+  }
+
+  // ---------------------------------------------------------------- playback and turns
+
+  async #play(source: string | AsyncIterable<string>, signal: AbortSignal, reply?: Reply): Promise<PlayResult> {
+    const transport = this.#transport!;
+    const speech: ActiveSpeech = {
+      id: makeId("sp"),
+      controller: new AbortController(),
+      segments: [],
+      started: false,
+      interrupted: false,
+      heard: "",
+    };
+    if (reply) reply.speech = speech;
+    this.#active = speech;
+    const combined = anySignal(speech.controller.signal, signal);
+    const toTransport = new Resampler(this.sampleRate, transport.outputSampleRate);
+    let firstAudioAt: number | undefined;
+    let total = 0;
+    const onSentenceDone = (index: number) => {
+      const segment = speech.segments[index];
+      if (segment) segment.done = true;
+    };
+    try {
+      for await (const chunk of this.#synthesize(source, { onSentenceDone }, combined)) {
+        if (combined.aborted) break;
+        const pcm = toTransport.process(chunk.pcm);
+        if (!pcm.length) continue;
+        const position = transport.written();
+        const segment = (speech.segments[chunk.index] ??= { text: chunk.text, start: position, end: position, done: false });
+        if (!speech.started) {
+          speech.started = true;
+          firstAudioAt = now();
+          this.#emitter.emit("speech.start", { id: speech.id, text: chunk.text });
+        }
+        transport.play(pcm);
+        total += pcm.length;
+        segment.end = transport.written();
+      }
+      const last = speech.segments.at(-1);
+      if (last && !combined.aborted) await transport.waitForPlayback(last.end, combined);
+    } catch (error) {
+      if (!combined.aborted && !isAbortError(error)) this.#emitter.emit("error", toVoiceError(error, this.provider) as VoiceError);
+    } finally {
+      if (this.#active === speech) this.#active = undefined;
+    }
+    const text = speech.segments.map((s) => s.text).filter(Boolean).join(" ");
+    const heard = speech.interrupted ? speech.heard : text;
+    const durationMs = samplesToMs(speech.interrupted ? Math.min(total, sumHeard(speech, transport)) : total, transport.outputSampleRate);
+    if (speech.started) {
+      this.#emitter.emit("speech.end", { id: speech.id, interrupted: speech.interrupted, heard, text, durationMs });
+    }
+    return { id: speech.id, started: speech.started, interrupted: speech.interrupted, text, heard, durationMs, firstAudioAt };
+  }
+
+  /** Barge-in: stop the reply, drop queued audio, and remember what the caller actually heard. */
+  #cut(): void {
+    const reply = this.#reply;
+    const speech = this.#active;
+    if (!reply && !speech) return;
+    if (speech && !speech.interrupted) {
+      const transport = this.#transport;
+      const played = transport ? transport.played() : 0;
+      speech.interrupted = true;
+      speech.heard = heardText(speech.segments, played, transport?.outputSampleRate ?? this.sampleRate);
+      speech.controller.abort();
+      transport?.clear();
+      this.#emitter.emit("interrupt", {
+        heard: speech.heard,
+        text: speech.segments.map((s) => s.text).filter(Boolean).join(" "),
+      });
+    }
+    reply?.controller.abort();
+  }
+
+  async #respond(handler: TurnHandler, text: string, endedAt: number, transcriptAt = now()): Promise<void> {
+    const turn = ++this.#turns;
+    const said = this.#carry ? `${this.#carry} ${text}` : text;
+    this.#carry = undefined;
+    const reply: Reply = { controller: new AbortController() };
+    this.#reply = reply;
+    const signal = anySignal(reply.controller.signal, this.#closer.signal);
+    const metrics = (firstAudioAt?: number) =>
+      this.#emitter.emit("metrics", {
+        turn,
+        transcribeMs: Math.round(transcriptAt - endedAt),
+        replyMs: firstAudioAt === undefined ? undefined : Math.round(firstAudioAt - transcriptAt),
+        totalMs: firstAudioAt === undefined ? undefined : Math.round(firstAudioAt - endedAt),
+        stt: this.#stages.stt?.current.name,
+        tts: this.#stages.tts?.ready ? this.#stages.tts.current.name : undefined,
+      });
+    try {
+      let output: TurnReply;
+      try {
+        output = await raceAbort(Promise.resolve(handler(said, { signal, history: this.#history.slice(), session: this })), signal);
+      } catch (error) {
+        if (signal.aborted) {
+          // The caller kept talking before the reply started; answer both parts together next turn.
+          if (!this.closed) this.#carry = said;
+          return;
+        }
+        this.#history.push({ role: "user", text: said });
+        this.#emitter.emit("error", new VoiceError("provider_error", { message: "The turn handler threw", cause: error }));
+        return;
+      }
+      if (output === undefined || output === null || output === "" || !this.#stages.tts) {
+        this.#history.push({ role: "user", text: said });
+        metrics();
+        return;
+      }
+      const played = this.#transport ? await this.#play(output, signal, reply) : await this.#simulate(output, signal);
+      if (!played.started && signal.aborted) {
+        if (!this.closed) this.#carry = said;
+        return;
+      }
+      this.#history.push({ role: "user", text: said });
+      this.#history.push(
+        played.interrupted ? { role: "assistant", text: played.heard, interrupted: true } : { role: "assistant", text: played.text },
+      );
+      metrics(played.firstAudioAt);
+    } finally {
+      if (this.#reply === reply) this.#reply = undefined;
+    }
+  }
+
+  /** Without a transport (scripted mock conversations), synthesize the reply and report it as played. */
+  async #simulate(output: string | AsyncIterable<string>, signal: AbortSignal): Promise<PlayResult> {
+    const id = makeId("sp");
+    let started = false;
+    let firstAudioAt: number | undefined;
+    let samples = 0;
+    const texts: string[] = [];
+    for await (const chunk of this.#synthesize(output, {}, signal)) {
+      texts[chunk.index] = chunk.text;
+      samples += chunk.pcm.length;
+      if (!started) {
+        started = true;
+        firstAudioAt = now();
+        this.#emitter.emit("speech.start", { id, text: chunk.text });
+      }
+    }
+    const text = texts.filter(Boolean).join(" ");
+    const durationMs = samplesToMs(samples, this.sampleRate);
+    if (started) this.#emitter.emit("speech.end", { id, interrupted: false, heard: text, text, durationMs });
+    return { id, started, interrupted: false, text, heard: text, durationMs, firstAudioAt };
+  }
+
+  async #runTransport(handler: TurnHandler, transport: Transport): Promise<void> {
+    const slot = this.#stages.stt!;
+    try {
+      if (this.#vadOptions === false) {
+        await this.#runEndpointed(handler, transport, slot);
+        return;
+      }
+      const model = await this.#vadModel(this.#closer.signal);
+      const segmenter = new SpeechSegmenter(model, this.#vadOptions);
+      const rate = model.sampleRate;
+      const toVad = new Resampler(transport.inputSampleRate, rate);
+      const prerollSamples = msToSamples(300 + (this.#vadOptions.minSpeechMs ?? 200), rate);
+      let preroll: Int16Array[] = [];
+      let turn: CallerTurn | undefined;
+      let queue: Promise<void> = Promise.resolve();
+      let latest = 0;
+
+      for await (const chunk of transport.input) {
+        if (this.closed) break;
+        this.#touch();
+        this.#usage.audioInMs += samplesToMs(chunk.length, transport.inputSampleRate);
+        const pcm = toVad.process(chunk);
+        if (turn) turn.push(pcm);
+        else {
+          preroll.push(pcm);
+          preroll = keepLast(preroll, prerollSamples);
+        }
+        for (const event of await segmenter.push(pcm)) {
+          if (event.type === "start") {
+            if (this.#interruptions) this.#cut();
+            turn = new CallerTurn(this, slot, rate, preroll, ++latest);
+            preroll = [];
+          } else if (turn) {
+            const finished = turn;
+            turn = undefined;
+            const endedAt = now();
+            finished.end();
+            queue = queue.then(async () => {
+              const result = await finished.result.catch((error: unknown) => {
+                if (!this.closed && !isAbortError(error)) this.#emitter.emit("error", toVoiceError(error, slot.current.name) as VoiceError);
+                return undefined;
+              });
+              const text = result?.text.trim();
+              if (!text || this.closed) return;
+              const transcriptAt = now();
+              this.#emitter.emit("transcript", {
+                type: "final",
+                text,
+                startMs: 0,
+                endMs: Math.round(samplesToMs(finished.samples, rate)),
+                ...(result!.words?.length ? { words: result!.words } : {}),
+              });
+              // The caller has started another turn already: merge instead of answering half a sentence.
+              if (this.#interruptions && finished.seq < latest) {
+                this.#carry = this.#carry ? `${this.#carry} ${text}` : text;
+                return;
+              }
+              await this.#respond(handler, text, endedAt, transcriptAt);
+            });
+          }
+        }
+      }
+      turn?.cancel();
+      this.#reply?.controller.abort();
+      this.#active?.controller.abort();
+      await queue;
+      await model.close?.();
+    } finally {
+      if (this.#transport === transport) this.#transport = undefined;
+    }
+  }
+
+  /** `vad: false`: the STT provider decides where turns end. */
+  async #runEndpointed(handler: TurnHandler, transport: Transport, slot: StageSlot): Promise<void> {
+    const provider = slot.current;
+    if (!provider.listen) {
+      throw new VoiceError("unsupported", {
+        provider: provider.name,
+        message: "vad: false needs a provider with streaming speech-to-text",
+      });
+    }
+    const source = async function* (this: Session) {
+      for await (const chunk of transport.input) {
+        this.#touch();
+        this.#usage.audioInMs += samplesToMs(chunk.length, transport.inputSampleRate);
+        yield chunk;
+      }
+    }.call(this);
+    let queue: Promise<void> = Promise.resolve();
+    for await (const event of this.#listenWith(provider, source, () => transport.inputSampleRate, this.language, this.#closer.signal)) {
+      this.#emitter.emit("transcript", event);
+      if (event.text.trim() && this.#interruptions) this.#cut();
+      if (event.type === "final" && event.text.trim()) {
+        const endedAt = now();
+        queue = queue.then(() => this.#respond(handler, event.text.trim(), endedAt, endedAt));
+      }
+    }
+    this.#reply?.controller.abort();
+    await queue;
+  }
+
+  /** @internal Used by CallerTurn. */
+  _transcribeTurn(slot: StageSlot, pcm: Int16Array, rate: number, signal: AbortSignal): Promise<ProviderTranscript> {
+    return slot.run((provider) => this.#transcribeWith(provider, pcm, rate, this.language, signal), signal);
+  }
+
+  /** @internal Used by CallerTurn. */
+  _listenTurn(provider: Provider, audio: AsyncIterable<Int16Array>, rate: number, signal: AbortSignal): AsyncIterable<TranscriptEvent> {
+    return this.#listenWith(provider, audio, () => rate, this.language, signal);
+  }
+
+  /** @internal Used by CallerTurn. */
+  _emitPartial(event: TranscriptEvent): void {
+    this.#emitter.emit("transcript", event);
+  }
+
+  /** @internal */
+  get _closeSignal(): AbortSignal {
+    return this.#closer.signal;
+  }
+}
+
+/** One caller turn: buffers its audio and, when the provider streams, transcribes while the caller talks. */
+class CallerTurn {
+  readonly seq: number;
+  readonly result: Promise<ProviderTranscript>;
+  #chunks: Int16Array[] = [];
+  #queue: AsyncQueue<Int16Array> | undefined;
+  #resolveEnd!: () => void;
+  readonly #ended = new Promise<void>((resolve) => (this.#resolveEnd = resolve));
+  readonly #controller = new AbortController();
+
+  constructor(session: Session, slot: StageSlot, rate: number, preroll: Int16Array[], seq: number) {
+    this.seq = seq;
+    this.#chunks.push(...preroll);
+    const signal = anySignal(this.#controller.signal, session._closeSignal);
+    const provider = slot.current;
+    const streaming = !!provider.listen && (provider.turnMode ?? "stream") === "stream";
+    if (streaming) {
+      this.#queue = new AsyncQueue<Int16Array>();
+      for (const chunk of preroll) this.#queue.push(chunk);
+    }
+    this.result = (async () => {
+      if (this.#queue) {
+        try {
+          const parts: string[] = [];
+          const words: Word[] = [];
+          for await (const event of session._listenTurn(provider, this.#queue, rate, signal)) {
+            if (event.type === "partial") {
+              session._emitPartial({ ...event, text: [...parts, event.text].join(" ").trim() });
+            } else if (event.text.trim()) {
+              parts.push(event.text.trim());
+              if (event.words) words.push(...event.words);
+            }
+          }
+          return { text: parts.join(" "), words };
+        } catch (error) {
+          if (signal.aborted) throw error;
+          // Streaming failed partway: transcribe the whole turn with the fallback chain instead.
+          await slot.fallBack(provider, toVoiceError(error, provider.name) as VoiceError);
+          await this.#ended;
+        }
+      } else {
+        await this.#ended;
+      }
+      return session._transcribeTurn(slot, concatPcm(this.#chunks), rate, signal);
+    })();
+    this.result.catch(() => {});
+  }
+
+  get samples(): number {
+    return sum(this.#chunks);
+  }
+
+  push(pcm: Int16Array): void {
+    this.#chunks.push(pcm);
+    this.#queue?.push(pcm);
+  }
+
+  end(): void {
+    this.#queue?.end();
+    this.#resolveEnd();
+  }
+
+  cancel(): void {
+    this.#controller.abort();
+    this.end();
+  }
+}
+
+// ------------------------------------------------------------------ public helpers
+
+export function createSession(input: SessionInput, options: SessionOptions = {}): Promise<Session> {
+  if (options.key !== undefined) {
+    const names = providerNames(input);
+    for (const session of registry.values()) {
+      if (session.key === options.key && !session.closed && sameProviders(session, names)) return Promise.resolve(session);
+    }
+  }
+  return Session.create(input, options);
+}
+
+export async function getSession(provider: Provider, id: string): Promise<Session> {
+  const session = registry.get(id);
+  if (!session || session.closed || !sameProviders(session, [provider.name])) {
+    throw new VoiceError("closed", { provider: provider.name, message: `No live session with id ${id}` });
+  }
+  return session;
+}
+
+export async function listSessions(provider: Provider): Promise<{ id: string; key: string | undefined; startedAt: Date; state: SessionState }[]> {
+  return [...registry.values()]
+    .filter((s) => sameProviders(s, [provider.name]))
+    .map((s) => ({ id: s.id, key: s.key, startedAt: s.startedAt, state: s.state }));
+}
+
+export async function listVoices(provider: Provider, options: { signal?: AbortSignal } = {}) {
+  if (!provider.listVoices) {
+    throw new VoiceError("unsupported", { provider: provider.name, message: "This provider cannot list voices" });
+  }
+  return provider.listVoices({ signal: options.signal ?? new AbortController().signal });
+}
+
+// ------------------------------------------------------------------ internals
+
+function isProvider(value: unknown): value is Provider {
+  return typeof value === "object" && value !== null && typeof (value as Provider).name === "string" && "capabilities" in value;
+}
+
+function toPipeline(input: SessionInput): Pipeline {
+  if (isProvider(input)) {
+    return {
+      stt: input.transcribe || input.listen ? input : undefined,
+      tts: input.speak ? input : undefined,
+      vad: input.vad ? input : undefined,
+    };
+  }
+  if (typeof input !== "object" || input === null) {
+    throw new VoiceError("unsupported", { message: "createSession needs a provider or a { stt, tts, vad } pipeline" });
+  }
+  const unknown = Object.keys(input).filter((k) => k !== "stt" && k !== "tts" && k !== "vad");
+  if (unknown.length) throw new VoiceError("unsupported", { message: `Unknown pipeline stage: ${unknown.join(", ")}` });
+  return input;
+}
+
+function providerNames(input: SessionInput): string[] {
+  if (isProvider(input)) return [input.name];
+  const names = new Set<string>();
+  for (const value of Object.values(input) as StageInput[]) {
+    for (const p of Array.isArray(value) ? value : [value]) names.add((p as Provider).name);
+  }
+  return [...names];
+}
+
+function sameProviders(session: Session, names: string[]): boolean {
+  const parts = session.provider.split("+");
+  return names.some((n) => parts.includes(n));
+}
+
+function validateOptions(options: SessionOptions, stages: Partial<Record<StageName, StageSlot>>): void {
+  const unknown = Object.keys(options).filter((k) => !OPTION_KEYS.has(k));
+  if (unknown.length) throw new VoiceError("unsupported", { message: `Unknown session option: ${unknown.join(", ")}` });
+  if (options.sampleRate !== undefined && !SAMPLE_RATES.includes(options.sampleRate)) {
+    throw new VoiceError("unsupported", { message: `sampleRate must be one of ${SAMPLE_RATES.join(", ")}` });
+  }
+  if (options.encoding !== undefined && options.encoding !== "pcm16" && options.encoding !== "mulaw") {
+    throw new VoiceError("unsupported", { message: `The SDK cannot decode "${options.encoding}" audio yet. Use "pcm16" or "mulaw".` });
+  }
+  for (const key of ["timeoutMs", "idleTimeoutMs"] as const) {
+    const value = options[key];
+    if (value !== undefined && !(typeof value === "number" && value > 0)) {
+      throw new VoiceError("unsupported", { message: `${key} must be a positive number` });
+    }
+  }
+  if (options.vad) {
+    const allowed = new Set(["silenceMs", "minSpeechMs", "threshold"]);
+    const extra = Object.keys(options.vad).filter((k) => !allowed.has(k));
+    if (extra.length) throw new VoiceError("unsupported", { message: `Unknown vad option: ${extra.join(", ")}` });
+  }
+  if (options.voice !== undefined) {
+    const tts = stages.tts;
+    if (!tts) throw new VoiceError("unsupported", { message: "voice needs a text-to-speech provider" });
+    const without = tts.candidates.filter((p) => !p.capabilities.voices);
+    if (without.length) {
+      throw new VoiceError("unsupported", { provider: without[0].name, message: "This provider does not let you choose a voice" });
+    }
+  }
+  if (options.language !== undefined) {
+    for (const slot of [stages.stt, stages.tts]) {
+      for (const p of slot?.candidates ?? []) {
+        if (p.languages && !p.languages.some((l) => languageMatches(l, options.language!))) {
+          throw new VoiceError("unsupported", { provider: p.name, message: `Language "${options.language}" is not supported` });
+        }
+      }
+    }
+  }
+}
+
+function languageMatches(supported: string, wanted: string): boolean {
+  const a = supported.toLowerCase();
+  const b = wanted.toLowerCase();
+  return a === b || a === "*" || b.startsWith(`${a}-`) || a.startsWith(`${b}-`);
+}
+
+function pickRate(supported: readonly number[] | undefined, wanted: number): number {
+  if (!supported?.length) return wanted;
+  if (supported.includes(wanted)) return wanted;
+  return supported.find((r) => r >= wanted) ?? supported[0];
+}
+
+async function* segmentText(source: string | AsyncIterable<string>, signal: AbortSignal): AsyncGenerator<string> {
+  const chunker = new SentenceChunker();
+  if (typeof source === "string") {
+    for (const piece of chunker.push(source)) yield piece;
+  } else {
+    for await (const delta of source) {
+      if (signal.aborted) return;
+      if (typeof delta !== "string") continue;
+      for (const piece of chunker.push(delta)) yield piece;
+    }
+  }
+  const rest = chunker.flush();
+  if (rest) yield rest;
+}
+
+/** Typical speaking time per character, for sentences whose audio has not fully arrived. */
+const MS_PER_CHARACTER = 60;
+
+function heardText(segments: ActiveSpeech["segments"], played: number, sampleRate: number): string {
+  const parts: string[] = [];
+  for (const segment of segments) {
+    if (!segment) continue;
+    // Measuring against only the audio received so far would claim words the caller never heard.
+    const received = segment.end - segment.start;
+    const length = segment.done ? received : Math.max(received, msToSamples(segment.text.length * MS_PER_CHARACTER, sampleRate));
+    const heard = Math.min(played, segment.end) - segment.start;
+    if (heard > 0) parts.push(heardPrefix(segment.text, heard / length));
+    if (played < segment.end) break;
+  }
+  return parts.filter(Boolean).join(" ");
+}
+
+function sumHeard(speech: ActiveSpeech, transport: Transport): number {
+  const first = speech.segments.find(Boolean);
+  return first ? Math.max(0, transport.played() - first.start) : 0;
+}
+
+function sum(chunks: Int16Array[]): number {
+  let total = 0;
+  for (const chunk of chunks) total += chunk.length;
+  return total;
+}
+
+function keepLast(chunks: Int16Array[], samples: number): Int16Array[] {
+  let total = sum(chunks);
+  while (chunks.length > 1 && total - chunks[0].length >= samples) total -= chunks.shift()!.length;
+  return chunks;
+}
+
+function unref(timer: unknown): void {
+  (timer as { unref?: () => void }).unref?.();
+}

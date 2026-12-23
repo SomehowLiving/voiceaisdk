@@ -10,7 +10,7 @@ import { POSTS } from "@/lib/blog/posts";
 import { SITE_NAME } from "@/lib/site";
 
 const LEDE =
-  "Guides for building voice agents in TypeScript: speech-to-text, text-to-speech, phone calls, agent frameworks, and tests without a microphone.";
+  "Notes on building voice agents in TypeScript: interruptions, running without the cloud, and tests without a microphone.";
 
 export const metadata: Metadata = {
   title: `Blog - ${SITE_NAME}`,

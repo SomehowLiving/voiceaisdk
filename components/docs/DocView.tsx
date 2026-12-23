@@ -7,11 +7,19 @@ import { Blocks } from "./Blocks";
 import { Inline } from "./Inline";
 import { Feedback, MobileToc, Toc } from "./PageChrome";
 
+// Pages are grouped by section in lib/docs/content.
+const SECTION_FILES = ["providers", "integrations", "guides", "concepts", "reference"];
+
+function contentFile(slug: string) {
+  const section = slug.split("/")[0];
+  return SECTION_FILES.includes(section) ? `${section}.ts` : "start.ts";
+}
+
 export function DocView({ page }: { page: DocPage }) {
   const toc = tocOf(page);
   const markdown = pageMarkdown(page);
   const path = hrefOf(page.slug);
-  const editUrl = `${GITHUB_URL}/edit/main/apps/docs/content/${page.slug || "index"}.mdx`;
+  const editUrl = `${GITHUB_URL}/blob/main/lib/docs/content/${contentFile(page.slug)}`;
   const { prev, next } = neighbours(page.slug);
 
   return (

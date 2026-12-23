@@ -65,8 +65,9 @@
 .timeline {
   color: var(--faint);
   font-family: var(--mono);
+  flex-wrap: wrap;
   justify-content: center;
-  gap: 14px;
+  gap: 6px 14px;
   margin-top: 18px;
   font-size: 12px;
   display: flex;

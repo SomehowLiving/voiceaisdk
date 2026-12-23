@@ -1,0 +1,203 @@
+import { connectAudioSocket, type AudioSocket } from "voiceai-sdk/browser";
+import type { ServerMessage, Setup } from "./messages.ts";
+
+const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+const state = $("#state");
+const callButton = $<HTMLButtonElement>("#call");
+const muteButton = $<HTMLButtonElement>("#mute");
+const talk = $("#talk");
+const stages = $("#stages");
+const choices = $<HTMLFormElement>("#setup");
+const option = (name: string, value: string) => $<HTMLInputElement>(`input[name="${name}"][value="${value}"]`);
+
+function show(text: string, problem = false) {
+  if (state.textContent === text) return;
+  state.textContent = text;
+  state.classList.toggle("problem", problem);
+}
+
+/* ---------- Setup ---------- */
+
+const setup: Setup = await (await fetch("/setup")).json();
+for (const where of ["cloud", "local"] as const) {
+  const usable = setup[where];
+  option("where", where).disabled = usable !== true;
+  if (usable !== true) $(`#${where}-note`).textContent = usable;
+}
+$("#model-note").textContent = setup.model ?? "Set GROQ_API_KEY to use one";
+option("answers", "model").disabled = !setup.model;
+option("where", setup.cloud === true ? "cloud" : "local").checked = true;
+option("answers", setup.model ? "model" : "repeat").checked = true;
+if (setup.cloud !== true && setup.local !== true) {
+  callButton.disabled = true;
+  show("Neither setup is ready. See examples/talk/README.md.", true);
+}
+
+/* ---------- The conversation on screen ---------- */
+
+let asking: HTMLElement | undefined;
+let answering: HTMLElement | undefined;
+
+function addTurn(who: "You" | "Agent") {
+  const turn = document.createElement("div");
+  turn.className = `turn ${who === "You" ? "person partial" : "agent"}`;
+  turn.innerHTML = `<span class="who"></span><p class="words"></p>`;
+  turn.querySelector(".who")!.textContent = who;
+  talk.append(turn);
+  turn.scrollIntoView({ block: "end", behavior: "smooth" });
+  return turn;
+}
+const words = (turn: HTMLElement) => turn.querySelector<HTMLElement>(".words")!;
+
+function note(turn: HTMLElement, text: string) {
+  const line = document.createElement("p");
+  line.className = "note";
+  line.textContent = text;
+  turn.append(line);
+}
+
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+let silenceMs = 0;
+let lastAnswer: HTMLElement | undefined;
+
+function receive(message: ServerMessage) {
+  switch (message.type) {
+    case "status":
+      return show(message.text);
+    case "ready": {
+      silenceMs = message.silenceMs;
+      show("Listening");
+      const names = { vad: "Speech detection", stt: "Speech to text", tts: "Text to speech" };
+      stages.hidden = false;
+      stages.textContent = (["vad", "stt", "tts"] as const)
+        .map((stage) => `${names[stage]}: ${message.stages[stage] ? `${message.stages[stage].provider} (${message.stages[stage].placement})` : "built in"}`)
+        .join(" · ");
+      return;
+    }
+    case "said":
+      asking ??= addTurn("You");
+      words(asking).textContent = message.text;
+      if (message.final) {
+        asking.classList.remove("partial");
+        asking = undefined;
+        show("Thinking");
+      }
+      return;
+    case "reply":
+      if (message.first) {
+        // You kept talking before the last reply could start, so this one answers everything.
+        answering?.remove();
+        answering = undefined;
+      }
+      answering ??= addTurn("Agent");
+      words(answering).textContent += message.text;
+      if (state.textContent !== "Speaking") show("Preparing the voice");
+      return;
+    case "speaking":
+      return show("Speaking");
+    case "spoken": {
+      const turn = answering ?? lastAnswer;
+      answering = undefined;
+      lastAnswer = turn;
+      show("Listening");
+      if (!turn || !message.interrupted) return;
+      // Keep what was heard, and cross out the rest of what was written.
+      const written = words(turn).textContent ?? "";
+      const cut = message.heard ? written.replace(/\s+/g, " ").indexOf(message.heard) + message.heard.length : 0;
+      const rest = document.createElement("span");
+      rest.className = "unheard";
+      rest.textContent = written.replace(/\s+/g, " ").slice(cut);
+      words(turn).replaceChildren(written.replace(/\s+/g, " ").slice(0, cut), rest);
+      note(turn, "You interrupted. The agent remembers only the part you heard.");
+      return;
+    }
+    case "timing": {
+      const { totalMs, transcribeMs, replyMs } = message.metrics;
+      if (totalMs === undefined || replyMs === undefined || !lastAnswer) return;
+      note(lastAnswer, `Started ${seconds(totalMs + silenceMs)} after you stopped: ${seconds(silenceMs)} making sure you were done, ${seconds(transcribeMs)} transcribing, ${seconds(replyMs)} answering`);
+      return;
+    }
+    case "problem":
+      answering = undefined;
+      return show(message.text, true);
+  }
+}
+
+/* ---------- The call ---------- */
+
+let call: AudioSocket | undefined;
+let stopMeter = () => {};
+
+function meter(stream: MediaStream, context: AudioContext) {
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 512;
+  const source = context.createMediaStreamSource(stream);
+  source.connect(analyser);
+  const samples = new Float32Array(analyser.fftSize);
+  const bar = $("#level i");
+  let frame = 0;
+  const draw = () => {
+    analyser.getFloatTimeDomainData(samples);
+    const rms = Math.sqrt(samples.reduce((sum, s) => sum + s * s, 0) / samples.length);
+    const level = Math.max(0, Math.min(1, (20 * Math.log10(rms + 1e-6) + 60) / 50));
+    bar.style.transform = `scaleX(${muteButton.getAttribute("aria-pressed") === "true" ? 0 : level})`;
+    frame = requestAnimationFrame(draw);
+  };
+  draw();
+  return () => {
+    cancelAnimationFrame(frame);
+    source.disconnect();
+    bar.style.transform = "scaleX(0)";
+  };
+}
+
+async function start() {
+  const query = new URLSearchParams(new FormData(choices) as unknown as Record<string, string>);
+  talk.replaceChildren();
+  stages.hidden = true;
+  asking = answering = lastAnswer = undefined;
+  callButton.disabled = true;
+  show("Waiting for the microphone");
+  let stream: MediaStream | undefined;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    show("Connecting");
+    call = await connectAudioSocket(`ws://${location.host}/voice?${query}`, { stream });
+  } catch (error) {
+    stream?.getTracks().forEach((track) => track.stop());
+    callButton.disabled = false;
+    const refused = error instanceof DOMException && error.name === "NotAllowedError";
+    return show(refused ? "The browser blocked the microphone. Allow it for this page and try again." : String((error as Error).message ?? error), true);
+  }
+
+  call.socket.addEventListener("message", (event: MessageEvent) => {
+    if (typeof event.data !== "string") return;
+    const message = JSON.parse(event.data);
+    // "mark" and "clear" belong to the audio connection.
+    if (message.type !== "mark" && message.type !== "clear") receive(message);
+  });
+  for (const input of choices.querySelectorAll("fieldset")) input.disabled = true;
+  stopMeter = meter(stream, call.context);
+  callButton.disabled = false;
+  callButton.textContent = "Hang up";
+  callButton.classList.add("live");
+  muteButton.hidden = false;
+
+  await call.closed;
+  stopMeter();
+  stream.getTracks().forEach((track) => track.stop());
+  call = undefined;
+  for (const input of choices.querySelectorAll("fieldset")) input.disabled = false;
+  callButton.textContent = "Start talking";
+  callButton.classList.remove("live");
+  muteButton.hidden = true;
+  muteButton.setAttribute("aria-pressed", "false");
+  if (!state.classList.contains("problem")) show("Call ended");
+}
+
+callButton.addEventListener("click", () => (call ? call.close() : start()));
+muteButton.addEventListener("click", () => {
+  const muted = muteButton.getAttribute("aria-pressed") !== "true";
+  muteButton.setAttribute("aria-pressed", String(muted));
+  call?.setMuted(muted);
+});
