@@ -1,6 +1,7 @@
 {
   "name": "voiceai-talk",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "start": "bun server.ts",

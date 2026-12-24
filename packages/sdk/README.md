@@ -206,3 +206,7 @@ npm run test:built   # tests the compiled package; use this one on Node 22
 npm run typecheck
 npm run build        # emits dist/
 ```
+
+## License
+
+[MIT](LICENSE)

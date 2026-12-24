@@ -27,3 +27,7 @@ npm run build
 
 GitHub runs the tests, lint, docs check and site build on every pull request and every push to `main`
 ([checks.yml](.github/workflows/checks.yml)).
+
+## License
+
+[MIT](LICENSE)
