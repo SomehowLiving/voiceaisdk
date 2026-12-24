@@ -2,6 +2,7 @@
   "name": "voiceai-sdk",
   "version": "0.1.0-dev.0",
   "private": true,
+  "license": "MIT",
   "description": "One voice-agent API whose stages run on the user's device, on your server, or at a cloud provider, with automatic fallback.",
   "type": "module",
   "sideEffects": false,
