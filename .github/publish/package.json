@@ -1,0 +1,8 @@
+{
+  "name": "publish-site",
+  "description": "Pins the Cloudflare CLI that checks.yml publishes the site with, apart from the site's own packages.",
+  "private": true,
+  "dependencies": {
+    "cf": "1.4.0"
+  }
+}
