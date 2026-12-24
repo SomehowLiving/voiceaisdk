@@ -6,9 +6,11 @@ import { isolatedKokoro, isolatedPipeline } from "../src/device/worker-host.ts";
 import { createSession } from "../src/index.ts";
 import { silence, tick, tone } from "./helpers.ts";
 
+// The fixtures are .js when the tests run compiled.
+const ext = import.meta.url.endsWith(".ts") ? "ts" : "js";
 const modules = {
-  transformers: new URL("./fixtures/fake-transformers.ts", import.meta.url).href,
-  kokoro: new URL("./fixtures/fake-kokoro.ts", import.meta.url).href,
+  transformers: new URL(`./fixtures/fake-transformers.${ext}`, import.meta.url).href,
+  kokoro: new URL(`./fixtures/fake-kokoro.${ext}`, import.meta.url).href,
 };
 const spec = { model: "m", device: "cpu", modules };
 

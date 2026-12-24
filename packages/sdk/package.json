@@ -57,7 +57,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test test/*.test.ts",
-    "test:bun": "bun test test"
+    "test:bun": "bun test ./test/",
+    "test:built": "tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js"
   },
   "peerDependencies": {
     "@huggingface/transformers": ">=3.0.0",

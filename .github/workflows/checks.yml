@@ -34,7 +34,10 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck -w voiceai-sdk
+      # Node 22 cannot run the source, which uses `await using`. It runs the compiled code, as users do.
       - run: npm run test:sdk
+        if: matrix.node >= 24
+      - run: npm run test:built -w voiceai-sdk
       - run: npm run build -w voiceai-sdk
 
   sdk-bun:

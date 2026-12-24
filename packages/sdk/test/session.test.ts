@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { encodeWav } from "../src/audio/wav.ts";
-import { createSession, getSession, listSessions, listVoices, VoiceError } from "../src/index.ts";
+import { createSession, getSession, listSessions, listVoices, type Session, VoiceError } from "../src/index.ts";
 import { createProvider, defineProvider } from "../src/provider/index.ts";
 import { mock } from "../src/providers/mock.ts";
 import { SentenceChunker } from "../src/util/sentences.ts";
@@ -223,15 +223,25 @@ describe("lifecycle and registry", () => {
     assert.equal((await listSessions(provider)).length, 0);
   });
 
+  // The session's own timers do not keep Node running, so something here has to.
+  const closeReason = (session: Session) =>
+    new Promise((resolve, reject) => {
+      const limit = setTimeout(() => reject(new Error("the session did not close")), 5_000);
+      session.on("close", ({ reason }) => {
+        clearTimeout(limit);
+        resolve(reason);
+      });
+    });
+
   test("idleTimeoutMs closes a session with no audio", async () => {
     const session = await createSession(mock(), { idleTimeoutMs: 30 });
-    const reason = await new Promise((resolve) => session.on("close", (e) => resolve(e.reason)));
+    const reason = await closeReason(session);
     assert.equal(reason, "idle");
   });
 
   test("timeoutMs is a hard limit", async () => {
     const session = await createSession(mock(), { timeoutMs: 30 });
-    const reason = await new Promise((resolve) => session.on("close", (e) => resolve(e.reason)));
+    const reason = await closeReason(session);
     assert.equal(reason, "timeout");
   });
 
