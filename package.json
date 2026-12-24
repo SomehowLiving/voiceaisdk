@@ -3,14 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
+  "type": "module",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
+    "deploy": "npm run build && cf deploy out",
     "lint": "eslint",
     "test:sdk": "npm test -w voiceai-sdk",
     "talk": "node scripts/talk.mjs",
-    "check:docs": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-docs.mjs"
+    "check:docs": "node scripts/check-docs.mjs"
   },
   "dependencies": {
     "geist": "^1.9.2",

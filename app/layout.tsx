@@ -2,9 +2,13 @@ import type { Metadata, Viewport } from "next";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 import { GeistPixelSquare } from "geist/font/pixel";
+import { SITE_URL } from "@/lib/site";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
+  // Each page points at its own address on SITE_URL, because www serves the same pages.
+  alternates: { canonical: "./" },
   title: "VoiceAI SDK: voice agents in TypeScript, local or cloud",
   description:
     "Give your agent a voice. Run speech-to-text and text-to-speech on the device, on your server, or in the cloud, from one TypeScript SDK.",

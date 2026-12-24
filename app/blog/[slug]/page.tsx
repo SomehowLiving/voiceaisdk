@@ -9,9 +9,6 @@ import { PostBody, formatDate } from "@/components/blog/PostBody";
 import { POSTS } from "@/lib/blog/posts";
 import { ROUTES, SITE_NAME } from "@/lib/site";
 
-// The whole page depends on the slug, so there is no shared shell to prefetch.
-export const instant = false;
-
 const find = (slug: string) => POSTS.find((post) => post.slug === slug);
 
 export function generateStaticParams() {

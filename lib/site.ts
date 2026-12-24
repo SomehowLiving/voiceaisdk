@@ -1,5 +1,6 @@
 // Site-wide constants.
 export const SITE_NAME = "VoiceAI SDK";
+export const SITE_URL = "https://voiceaisdk.dev";
 export const PACKAGE_NAME = "voiceai-sdk";
 export const GITHUB_URL = "https://github.com/SomehowLiving/voiceaisdk";
 // The package is not on npm yet. Change this to an install command once it is.
