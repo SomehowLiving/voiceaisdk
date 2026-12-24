@@ -200,8 +200,9 @@ Not built yet: an OpenAI Realtime adapter, semantic turn detection, OpenTelemetr
 ## Development
 
 ```bash
-npm test            # node --test
+npm test             # node --test
 npm run test:bun
+npm run test:built   # tests the compiled package; use this one on Node 22
 npm run typecheck
-npm run build       # emits dist/
+npm run build        # emits dist/
 ```

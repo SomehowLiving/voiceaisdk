@@ -24,3 +24,6 @@ npm run check:docs    # compile every docs sample against the SDK, and check lin
 npm run lint
 npm run build
 ```
+
+GitHub runs the tests, lint, docs check and site build on every pull request and every push to `main`
+([checks.yml](.github/workflows/checks.yml)).
