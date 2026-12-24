@@ -14,7 +14,7 @@ concurrency:
   group: checks-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
-# No job needs an API key or a speech model: the tests use fake providers and generated audio.
+# No check needs an API key or a speech model: the tests use fake providers and generated audio.
 jobs:
   sdk:
     name: SDK on Node ${{ matrix.node }}
@@ -77,3 +77,65 @@ jobs:
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: 1
+      # Checks cloudflare.config.ts and the built files without signing in or uploading anything.
+      - run: npm ci --prefix .github/publish --ignore-scripts --no-audit --no-fund
+      - run: .github/publish/node_modules/.bin/cf deploy out --dry-run
+        env:
+          CF_SEND_TELEMETRY: "false"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          name: site
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Publishes the exact files the site job built, and only once every check on main has passed.
+  publish:
+    name: Publish the site
+    needs: [sdk, sdk-bun, site]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: publish-site
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Two merges close together can finish out of order. Only the newest commit on main is published.
+      - name: Check this is still the newest commit on main
+        id: newest
+        run: |
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ -z "$tip" ]; then echo "::error::Could not read main."; exit 1; fi
+          if [ "$tip" = "$GITHUB_SHA" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not published: main has moved on to $tip, which publishes itself."
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.newest.outputs.publish == 'true'
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.newest.outputs.publish == 'true'
+        with:
+          name: site
+          path: out/
+      - run: npm ci --prefix .github/publish --ignore-scripts --no-audit --no-fund
+        if: steps.newest.outputs.publish == 'true'
+      # The only step that can see the Cloudflare token.
+      - name: Publish to Cloudflare
+        if: steps.newest.outputs.publish == 'true'
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Add the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets to this repository."
+            exit 1
+          fi
+          .github/publish/node_modules/.bin/cf deploy out --message "$GITHUB_SHA"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_SEND_TELEMETRY: "false"

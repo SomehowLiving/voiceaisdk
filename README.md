@@ -30,7 +30,9 @@ The site is static files on [Cloudflare Workers](https://developers.cloudflare.c
 [cloudflare.config.ts](cloudflare.config.ts), so no server code runs on a visit.
 
 GitHub runs the tests, lint, docs check and site build on every pull request and every push to `main`
-([checks.yml](.github/workflows/checks.yml)).
+([checks.yml](.github/workflows/checks.yml)). When they pass on `main`, it publishes the site to Cloudflare. That needs
+two repository secrets: `CLOUDFLARE_API_TOKEN`, made from Cloudflare's "Edit Cloudflare Workers" template, and
+`CLOUDFLARE_ACCOUNT_ID`.
 
 ## License
 
