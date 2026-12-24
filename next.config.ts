@@ -1,9 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  // Every page is built ahead of time into out/, and Cloudflare serves those files (cloudflare.config.ts).
+  output: "export",
   reactCompiler: true,
 };
 

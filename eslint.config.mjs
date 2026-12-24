@@ -10,6 +10,7 @@ const eslintConfig = defineConfig([
     // Default ignores of eslint-config-next:
     ".next/**",
     "out/**",
+    ".cloudflare/**",
     "build/**",
     "next-env.d.ts",
     // The SDK package has its own TypeScript config and tests.

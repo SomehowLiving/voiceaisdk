@@ -22,8 +22,12 @@ npm run talk          # talk to the SDK, on http://localhost:4010 (needs Bun)
 npm run test:sdk      # the SDK's tests
 npm run check:docs    # compile every docs sample against the SDK, and check links
 npm run lint
-npm run build
+npm run build         # the site, as static files in out/
+npm run deploy        # build the site and publish it to Cloudflare (needs the cf CLI, signed in)
 ```
+
+The site is static files on [Cloudflare Workers](https://developers.cloudflare.com/workers/static-assets/), set up in
+[cloudflare.config.ts](cloudflare.config.ts), so no server code runs on a visit.
 
 GitHub runs the tests, lint, docs check and site build on every pull request and every push to `main`
 ([checks.yml](.github/workflows/checks.yml)).
