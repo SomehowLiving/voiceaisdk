@@ -19,18 +19,31 @@ function show(text: string, problem = false) {
 /* ---------- Setup ---------- */
 
 const setup: Setup = await (await fetch("/setup")).json();
-for (const where of ["cloud", "local"] as const) {
-  const usable = setup[where];
-  option("where", where).disabled = usable !== true;
-  if (usable !== true) $(`#${where}-note`).textContent = usable;
+if (setup.cloudHindi !== true) {
+  option("language", "hi").disabled = true;
+  $("#hindi-note").textContent = setup.cloudHindi;
+}
+/** Hindi runs in one place only, and English where it can. */
+function showPlaces() {
+  const hindi = option("language", "hi").checked;
+  const cloud = hindi ? setup.cloudHindi : setup.cloud;
+  const local = hindi ? "Can't speak Hindi yet" : setup.local;
+  option("where", "cloud").disabled = cloud !== true;
+  option("where", "local").disabled = local !== true;
+  $("#cloud-note").textContent = cloud === true ? `${hindi ? "Sarvam" : "Deepgram"} listens and speaks` : cloud;
+  $("#local-note").textContent = local === true ? "Moonshine listens, Kokoro speaks" : local;
+  if (!choices.querySelector('input[name="where"]:checked:enabled')) option("where", cloud === true ? "cloud" : "local").checked = true;
 }
 $("#model-note").textContent = setup.model ?? "Set GROQ_API_KEY to use one";
 option("answers", "model").disabled = !setup.model;
-option("where", setup.cloud === true ? "cloud" : "local").checked = true;
+if (setup.cloud !== true && setup.local !== true && setup.cloudHindi === true) option("language", "hi").checked = true;
+showPlaces();
+choices.addEventListener("change", showPlaces);
 option("answers", setup.model ? "model" : "repeat").checked = true;
-if (setup.cloud !== true && setup.local !== true) {
+if (setup.cloud !== true && setup.local !== true && setup.cloudHindi !== true) {
+  option("language", "en").disabled = true;
   callButton.disabled = true;
-  show("Neither setup is ready. See examples/talk/README.md.", true);
+  show("No setup is ready. See examples/talk/README.md.", true);
 }
 
 /* ---------- The conversation on screen ---------- */

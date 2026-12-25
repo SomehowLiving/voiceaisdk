@@ -4,7 +4,7 @@ import { encodeWav } from "../src/audio/wav.ts";
 import { createSession, getSession, listSessions, listVoices, type Session, VoiceError } from "../src/index.ts";
 import { createProvider, defineProvider } from "../src/provider/index.ts";
 import { mock } from "../src/providers/mock.ts";
-import { SentenceChunker } from "../src/util/sentences.ts";
+import { heardPrefix, SentenceChunker } from "../src/util/sentences.ts";
 import { tick } from "./helpers.ts";
 
 describe("transcribe", () => {
@@ -287,10 +287,25 @@ describe("SentenceChunker", () => {
     assert.equal(chunker.flush(), "Yes");
   });
 
+  test("ends Hindi, Chinese and Japanese sentences at their own punctuation", () => {
+    const hindi = new SentenceChunker();
+    assert.deepEqual(hindi.push("आपका ऑर्डर मिल गया है। वह कल"), ["आपका ऑर्डर मिल गया है।"]);
+    assert.equal(hindi.flush(), "वह कल");
+    const japanese = new SentenceChunker();
+    assert.deepEqual(japanese.push("こんにちは。"), [], "a closing quote could still follow");
+    assert.deepEqual(japanese.push("「はい。」ご注文は明日届きます。"), ["こんにちは。", "「はい。」"]);
+    assert.equal(japanese.flush(), "ご注文は明日届きます。");
+  });
+
   test("starts the first piece at a comma once it is long enough", () => {
     const chunker = new SentenceChunker();
     assert.deepEqual(chunker.push("Thanks for waiting on the line, I found your booking"), ["Thanks for waiting on the line,"]);
   });
+});
+
+test("heardPrefix counts words, or characters where a language has no spaces", () => {
+  assert.equal(heardPrefix("आपका ऑर्डर कल आएगा", 0.5), "आपका ऑर्डर");
+  assert.equal(heardPrefix("ご注文は明日届きます", 0.5), "ご注文は明");
 });
 
 function pick<T extends object, K extends keyof T>(value: T, ...keys: K[]): Pick<T, K> {

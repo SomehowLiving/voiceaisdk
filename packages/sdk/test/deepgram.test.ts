@@ -99,6 +99,20 @@ describe("deepgram()", () => {
     assert.equal(calls[0].init.body, JSON.stringify({ text: "Hello." }));
   });
 
+  test("the voice follows the session's language", async () => {
+    const { fn, calls } = fakeFetch(() => new Response(new Uint8Array(4800)));
+    const spokenWith = async (language: string | undefined, voice?: string) => {
+      await using session = await createSession(deepgram({ apiKey: "k", fetch: fn, voice }), { language });
+      await session.speak("Hola.");
+      return new URL(calls.at(-1)!.url).searchParams.get("model");
+    };
+    assert.equal(await spokenWith(undefined), "aura-2-thalia-en");
+    assert.equal(await spokenWith("multi"), "aura-2-thalia-en");
+    assert.equal(await spokenWith("es-419"), "aura-2-celeste-es");
+    assert.equal(await spokenWith("es", "aura-2-nestor-es"), "aura-2-nestor-es");
+    await assert.rejects(spokenWith("hi"), { code: "unsupported", provider: "deepgram" });
+  });
+
   test("speed is refused instead of ignored", async () => {
     const { fn } = fakeFetch(() => new Response(new Uint8Array(0)));
     await using session = await createSession(deepgram({ apiKey: "k", fetch: fn }));
@@ -291,7 +305,8 @@ describe("deepgram()", () => {
       await using session = await createSession({ stt: [deepgram({ apiKey: "k", fetch: fn, timeoutMs: 40 }), spare()] });
       const started = performance.now();
       assert.equal((await session.transcribe(pcmToBytes(tone(200)))).text, "from the spare");
-      assert.ok(performance.now() - started >= 230);
+      // Without the allowance it would give up after 40 ms. Bun's timers can fire a little early.
+      assert.ok(performance.now() - started >= 150);
     });
 
     test("a stream that never opens, or never finishes, is a timeout", async () => {

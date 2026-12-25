@@ -19,7 +19,8 @@ Put keys in `packages/sdk/.env.local`, which git ignores.
 
 | Setting | What it turns on |
 | --- | --- |
-| `DEEPGRAM_API_KEY` | Speech in the cloud |
+| `DEEPGRAM_API_KEY` | English speech in the cloud |
+| `SARVAM_API_KEY` | Hindi, listening and speaking |
 | `GROQ_API_KEY` | Answers from a language model. Without it, the page repeats what you say |
 | `TALK_API_URL`, `TALK_API_KEY`, `TALK_MODEL` | Another service with an OpenAI-style chat API |
 | `VOICE_MODELS_DIR` | Where the models for "This computer" are kept. Default `examples/talk/models` |
@@ -33,6 +34,8 @@ model, the text of what you said goes to that service.
 If a cloud service sends nothing for 4 seconds, something on this computer takes over until the call ends: Moonshine
 listens, Kokoro speaks, and the page repeats what you say when it can't reach the language model. The page says so, and
 the terminal shows the reason. This needs the models for "This computer", which start loading with your first call.
+
+Hindi calls have no such backup, because nothing on this computer speaks Hindi yet.
 
 ## What to try
 

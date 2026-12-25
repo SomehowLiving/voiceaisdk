@@ -5,6 +5,7 @@ import { createProvider } from "../src/provider/index.ts";
 import { ConformanceError, conformance, wordDistance } from "../src/provider/testing.ts";
 import { mock } from "../src/providers/mock.ts";
 import { deepgram } from "../src/providers/deepgram.ts";
+import { sarvam } from "../src/providers/sarvam.ts";
 
 describe("conformance()", () => {
   test("mock passes every check, including in-memory fixtures", async () => {
@@ -51,6 +52,17 @@ describe("conformance()", () => {
     assert.equal(report.ok, true);
   });
 
+  test("sarvam passes against a recorded-shape fake API", async () => {
+    const fake = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      init?.signal?.throwIfAborted();
+      return String(input).endsWith("/speech-to-text") ? Response.json({ transcript: "", words: [] }) : new Response(new Uint8Array(16000 * 2));
+    }) as typeof fetch;
+    const report = await conformance(sarvam({ apiKey: "test", fetch: fake }), {
+      skip: ["listen yields well-formed events and ends with the input"],
+    });
+    assert.equal(report.ok, true);
+  });
+
   test("a provider that only detects speech can pass", async () => {
     const report = await conformance(device.energy());
     assert.equal(report.ok, true);
@@ -65,5 +77,10 @@ describe("conformance()", () => {
   test("wordDistance ignores case and punctuation", () => {
     assert.equal(wordDistance("Book a table, for two!", "book a table for two"), 0);
     assert.equal(wordDistance("book a table for three", "book a table for two"), 0.2);
+  });
+
+  test("wordDistance tells Hindi words apart by their vowel signs", () => {
+    assert.equal(wordDistance("नमस्ते, आप कैसे हैं?", "नमस्ते आप कैसे हैं"), 0);
+    assert.equal(wordDistance("नमस्ते आप कैसा हैं", "नमस्ते आप कैसे हैं"), 0.25);
   });
 });

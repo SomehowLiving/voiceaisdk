@@ -63,6 +63,15 @@ label {
 label + label {
   border-top: 0;
 }
+fieldset.wide {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+fieldset.wide label + label {
+  border-top: 1px solid var(--line);
+  border-left: 0;
+}
 label:has(:checked) {
   background: var(--panel);
 }
@@ -188,7 +197,8 @@ button:focus-visible {
 }
 
 @media (max-width: 560px) {
-  #setup {
+  #setup,
+  fieldset.wide {
     grid-template-columns: 1fr;
   }
   .turn {

@@ -14,6 +14,7 @@ const compare: DocPage = {
       ["Provider", "Import", "Stages", "Runs"],
       [
         ["@[deepgram] [Deepgram](/docs/providers/deepgram)", "`voiceai-sdk/deepgram`", "Speech-to-text, text-to-speech", "Cloud"],
+        ["@[sarvam] [Sarvam](/docs/providers/sarvam)", "`voiceai-sdk/sarvam`", "Speech-to-text, text-to-speech", "Cloud"],
         ["@[moonshine] [Moonshine](/docs/providers/whisper)", "`voiceai-sdk/device`", "Speech-to-text", "Server or browser"],
         ["@[whisper] [Whisper](/docs/providers/whisper)", "`voiceai-sdk/device`", "Speech-to-text", "Server or browser"],
         ["@[kokoro] [Kokoro](/docs/providers/kokoro)", "`voiceai-sdk/device`", "Text-to-speech", "Server or browser"],
@@ -23,16 +24,17 @@ const compare: DocPage = {
     ),
     h2("Capabilities"),
     table(
-      ["", "Deepgram", "Moonshine", "Whisper", "Kokoro"],
+      ["", "Deepgram", "Sarvam", "Moonshine", "Whisper", "Kokoro"],
       [
-        ["Partial transcripts (`streamingStt`)", "Yes", "No", "No", "–"],
-        ["Word timings (`wordTimings`)", "Yes", "No", "No", "–"],
-        ["Speaker labels (`diarization`)", "With `diarize: true`", "No", "No", "–"],
-        ["Audio while generating (`streamingTts`)", "Yes", "–", "–", "Per sentence"],
-        ["Choose a voice (`voices`)", "Yes", "–", "–", "Yes"],
-        ["Change speed", "No", "–", "–", "Yes"],
-        ["Languages", "Depends on the model", "English", "Many. Set `language`", "English"],
-        ["Needs a key", "Yes", "No", "No", "No"],
+        ["Partial transcripts (`streamingStt`)", "Yes", "Yes", "No", "No", "–"],
+        ["Word timings (`wordTimings`)", "Yes", "Yes", "No", "No", "–"],
+        ["Speaker labels (`diarization`)", "With `diarize: true`", "No", "No", "No", "–"],
+        ["Audio while generating (`streamingTts`)", "Yes", "Yes", "–", "–", "Per sentence"],
+        ["Choose a voice (`voices`)", "Yes", "Yes", "–", "–", "Yes"],
+        ["Change speed", "No", "0.5 to 2", "–", "–", "Yes"],
+        ["Understands", "Depends on the model", "22 Indian languages, English", "English", "Many. Set `language`", "–"],
+        ["Speaks", "English, Spanish, German, French, Italian, Dutch, Japanese", "10 Indian languages, English", "–", "–", "English"],
+        ["Needs a key", "Yes", "Yes", "No", "No", "No"],
       ],
     ),
     p("Read the same flags at run time from `session.capabilities`. They describe the providers the session is using now, so they can change after a fallback."),
@@ -67,7 +69,7 @@ const deepgram: DocPage = {
         ["`apiKey`", "`DEEPGRAM_API_KEY`", "Your key. Server only."],
         ["`accessToken`", "–", "A function that returns a short-lived token, for browsers."],
         ["`model`", "`nova-3`", "Speech-to-text model."],
-        ["`voice`", "`aura-2-thalia-en`", "Voice when neither the session nor `speak` sets one."],
+        ["`voice`", "Follows `language`", "Voice when neither the session nor `speak` sets one."],
         ["`endpointingMs`", "`300`", "Silence after which `listen` ends an utterance."],
         ["`diarize`", "`false`", "Label speakers."],
         ["`timeoutMs`", "`10000`", "How long Deepgram may go without answering before the call fails with `timeout`. `transcribe` gets the length of its audio on top."],
@@ -87,6 +89,7 @@ const deepgram: DocPage = {
       }
     `),
     h2("Pick a voice"),
+    p("Without `voice`, the session's `language` picks one, and `en` is used when no language is set. Deepgram speaks English, Spanish, German, French, Italian, Dutch and Japanese. For any other language, `speak` fails with `unsupported`, even when `transcribe` works."),
     ts(`
       import { createSession, listVoices } from "voiceai-sdk";
       import { deepgram } from "voiceai-sdk/deepgram";
@@ -121,6 +124,70 @@ const deepgram: DocPage = {
       "Without a key, or when the browser is offline, the provider reports itself unavailable and a fallback list moves on.",
       "On a stalled connection, a fallback list moves on after `timeoutMs`. For live calls, 4000 or so keeps the silence short.",
       "A request dropped by the network is retried once. A rejected key is reported as `auth`, also on streams.",
+    ),
+  ],
+};
+
+const sarvam: DocPage = {
+  slug: "providers/sarvam",
+  title: "Sarvam",
+  description: "Cloud speech-to-text and text-to-speech for Hindi, other Indian languages and Indian English.",
+  section,
+  blocks: [
+    p("`sarvam()` covers both directions with one key. Transcripts stream in while the caller talks, and speech streams out while it is generated."),
+    h2("Set it up"),
+    p("Set `SARVAM_API_KEY` on your server. There is nothing else to install."),
+    ts(`
+      import { createSession } from "voiceai-sdk";
+      import { sarvam } from "voiceai-sdk/sarvam";
+
+      await using session = await createSession(sarvam(), { language: "hi" });
+
+      const { audio } = await session.speak("नमस्ते, मैं आपकी कैसे मदद कर सकती हूँ?", { format: "wav" });
+      console.log((await session.transcribe(audio)).text);
+    `),
+    h2("Languages"),
+    p("Set `language` on the session, as `hi` or `hi-IN`. Each language it speaks has its own default voice:"),
+    table(
+      ["Language", "Code", "Default voice"],
+      [
+        ["Hindi", "`hi`", "`aparna_hi_customer`"],
+        ["English", "`en` or `en-IN`", "`aparna_en_companion`"],
+        ["Bengali", "`bn`", "`roopa_bn_conversational`"],
+        ["Gujarati", "`gu`", "`pooja_gu_conversational`"],
+        ["Kannada", "`kn`", "`spoorthi_kn_customer`"],
+        ["Malayalam", "`ml`", "`nimisha_ml_companion`"],
+        ["Marathi", "`mr`", "`ishita_mr_conversational`"],
+        ["Odia", "`od` or `or`", "`ipsita_or_customer`"],
+        ["Punjabi", "`pa`", "`anand_pa_conversation`"],
+        ["Tamil", "`ta`", "`nila_ta_customer`"],
+        ["Telugu", "`te`", "`kavitha_te_conversation`"],
+      ],
+    ),
+    p("It also understands Assamese, Bodo, Dogri, Kashmiri, Konkani, Maithili, Manipuri, Nepali, Sanskrit, Santali, Sindhi and Urdu, but this adapter does not speak them. There `speak` fails with `unsupported`."),
+    p("Without `language`, Sarvam detects what the caller speaks, and the script of the reply decides how it is read. Set it when you know it: a live stream sometimes wrote detected Hindi and Tamil in Latin letters in our tests, and Marathi shares its script with Hindi."),
+    h2("Options"),
+    table(
+      ["Option", "Default", "What it does"],
+      [
+        ["`apiKey`", "`SARVAM_API_KEY`", "Your key. Server only."],
+        ["`model`", "`saaras:v4`", "Speech-to-text model."],
+        ["`voiceModel`", "`bulbul:v4-flash`", "Text-to-speech model. Another model uses its own default voice, unless you set one."],
+        ["`voice`", "Follows `language`", "Voice when neither the session nor `speak` sets one."],
+        ["`keyterms`", "–", "Up to 50 names or terms to listen for."],
+        ["`endpointingMs`", "`300`", "Silence after which `listen` ends an utterance."],
+        ["`timeoutMs`", "`10000`", "How long Sarvam may go without answering before the call fails with `timeout`. `transcribe` gets the length of its audio on top."],
+        ["`baseUrl`", "`https://api.sarvam.ai`", "For a proxy."],
+      ],
+    ),
+    h2("Good to know"),
+    ul(
+      "**Keep it on your server.** The adapter only takes your real key, so a page should connect to your server [over a WebSocket](/docs/integrations/websocket).",
+      "**No on-device voice speaks these languages yet.** For Hindi, `device.whisper()` can back up the listening, but nothing here can back up the speaking.",
+      "`speed` works from 0.5 to 2. Other values are refused with `unsupported`.",
+      "`listVoices` is not available for Sarvam. Use the voice ids from its own documentation.",
+      "Audio over 30 seconds is split at pauses, because Sarvam takes no more in one request.",
+      "Words have times but no `confidence`.",
     ),
   ],
 };
@@ -415,4 +482,4 @@ const custom: DocPage = {
   ],
 };
 
-export const providerPages: DocPage[] = [compare, deepgram, whisper, kokoro, silero, mock, custom];
+export const providerPages: DocPage[] = [compare, deepgram, sarvam, whisper, kokoro, silero, mock, custom];

@@ -132,6 +132,26 @@ This needs the peer packages `onnxruntime-web`, `@huggingface/transformers` and 
 
 Every failure is a `VoiceError` with a `code`: `unsupported`, `auth`, `rate_limited`, `timeout`, `network`, `provider_error`, `closed` or `invalid_audio`. Options a provider cannot honour are refused with `unsupported` rather than ignored (for example a `speed` on Deepgram, or a `language` that Moonshine does not speak).
 
+## Languages
+
+Set `language` on the session. It reaches the transcriber, and picks a voice that speaks it:
+
+```ts
+import { sarvam } from "voiceai-sdk/sarvam";
+
+const session = await createSession(sarvam(), { language: "hi" });
+```
+
+| | Understands | Speaks |
+| --- | --- | --- |
+| Deepgram | Depends on the model | English, Spanish, German, French, Italian, Dutch, Japanese |
+| Sarvam | 22 Indian languages and English | Hindi, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, Telugu, English |
+| Whisper | Many | – |
+| Moonshine | English | – |
+| Kokoro | – | English |
+
+Speaking a language the provider has no voice for fails with `unsupported`.
+
 ## Writing a provider
 
 ```ts
@@ -157,6 +177,7 @@ await conformance(myStt(), { audio: "./fixtures" }); // throws a readable report
 | --- | --- |
 | `voiceai-sdk` | `createSession`, `Session`, `VoiceError`, `memoryTransport`, `energyVad`, types |
 | `voiceai-sdk/deepgram` | `deepgram()`, `deepgramToken()` |
+| `voiceai-sdk/sarvam` | `sarvam()` for Hindi and other Indian languages |
 | `voiceai-sdk/device` | `device.silero`, `whisper`, `moonshine`, `kokoro`, `energy`, `probe` |
 | `voiceai-sdk/twilio` | `twilioMediaStream()` |
 | `voiceai-sdk/ws` | `webSocketAudio()` |
@@ -167,7 +188,7 @@ await conformance(myStt(), { audio: "./fixtures" }); // throws a readable report
 
 ## Status
 
-106 automated tests pass on Node and Bun. On 2026-12-23 the SDK was also run against real services and models, on one laptop (Ryzen 7 250 under WSL, slow internet connection), with recordings of human speech.
+126 automated tests pass on Node and Bun. On 2026-12-23 the SDK was also run against real services and models, on one laptop (Ryzen 7 250 under WSL, slow internet connection), with recordings of human speech.
 
 | Speech-to-text, 73 LibriSpeech clips | Word errors |
 | --- | --- |
@@ -181,6 +202,8 @@ All 73 clips are the same speaker reading aloud, so expect different numbers on 
 | --- | --- | --- |
 | End of speech to start of reply | 2.6 to 3.6 s | 4.1 to 5.1 s |
 | Caller interrupts to reply stops | 0.5 s | 0.6 s |
+
+On 2026-12-25 we added Sarvam and ran it against the real service. In all 11 languages it speaks, a generated sentence came back word for word apart from spelling variants. In a spoken Hindi conversation with a language model answering, replies started about 1.4 s after the caller stopped, including the 0.7 s of silence, and an interruption took 0.2 s. The callers were generated voices, so this says little about accents, noise or mixed Hindi and English. Deepgram's default voices for English, Spanish, German, French, Italian, Dutch and Japanese passed the same check.
 
 Every built-in provider passes the conformance suite against the real service or model.
 

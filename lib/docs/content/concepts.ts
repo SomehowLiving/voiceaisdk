@@ -197,7 +197,7 @@ const speechToText: DocPage = {
     ),
     p("Providers that can't stream, such as Whisper, still work with `listen`: the session cuts the audio at pauses and yields a `final` for each stretch. Check `session.capabilities.streamingStt` if you need partials."),
     h2("Language"),
-    p("Set `language` on the session, or per call. Moonshine only knows English and refuses anything else. Whisper assumes English unless you say otherwise. What Deepgram does without it depends on the model."),
+    p("Set `language` on the session, or per call. Moonshine only knows English and refuses anything else. Whisper assumes English unless you say otherwise. What Deepgram does without it depends on the model. Sarvam detects the language itself."),
     h2("What goes in"),
     p("`transcribe` accepts a `Uint8Array`, `ArrayBuffer`, `Blob`, 16-bit samples, or a stream. WAV is recognized by its header. Anything else is read as raw audio in the session's `encoding` and `sampleRate`. See [Latency and audio formats](/docs/guides/latency-and-audio)."),
   ],
@@ -239,12 +239,14 @@ const textToSpeech: DocPage = {
       for await (const chunk of session.speak(reply())) console.log(chunk.ms);
     `),
     p("The session collects text until it has a sentence, then sends that to the provider. This is what `converse` does with a stream from your handler."),
+    h2("Language"),
+    p("With Deepgram and Sarvam, the session's `language` picks a voice that speaks it. If the provider has none, `speak` fails with `unsupported`. Kokoro only speaks English."),
     h2("Options"),
     table(
       ["Option", "What it does"],
       [
         ["`voice`", "A voice id from `listVoices(provider)`. Overrides the session's `voice`."],
-        ["`speed`", "`1` is normal. Kokoro supports it; Deepgram refuses it."],
+        ["`speed`", "`1` is normal. Kokoro and Sarvam support it; Deepgram refuses it."],
         ["`format`", "`pcm16` (default), `wav` or `mulaw`."],
         ["`signal`", "Cancel it."],
       ],

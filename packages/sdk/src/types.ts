@@ -23,7 +23,8 @@ export interface Word {
   text: string;
   startMs: number;
   endMs: number;
-  confidence: number;
+  /** 0 to 1, from providers that report it. */
+  confidence?: number;
   speaker?: number;
 }
 

@@ -101,7 +101,7 @@ export default function Home() {
             </h2>
             <p className={h.lede}>
               Test with scripted audio, run Whisper, Moonshine and Kokoro on your own machine, or send audio to
-              Deepgram. The API stays the same.{" "}
+              Deepgram, or to Sarvam for Hindi and other Indian languages. The API stays the same.{" "}
               <Link href="/docs/reference/benchmarks">See how they benchmark</Link>.
             </p>
           </div>

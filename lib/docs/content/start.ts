@@ -48,6 +48,7 @@ const overview: DocPage = {
     h2("Providers"),
     cards(3, [
       { title: "Deepgram", text: "Cloud speech-to-text and text-to-speech, both streaming.", href: "/docs/providers/deepgram", mark: "deepgram" },
+      { title: "Sarvam", text: "Cloud speech in both directions for Hindi and other Indian languages.", href: "/docs/providers/sarvam", mark: "sarvam" },
       { title: "Whisper and Moonshine", text: "Speech-to-text that runs on your own hardware.", href: "/docs/providers/whisper", mark: "whisper" },
       { title: "Kokoro", text: "Text-to-speech that runs on your own hardware.", href: "/docs/providers/kokoro", mark: "kokoro" },
       { title: "Silero", text: "Tells speech from noise, so turns start and end in the right place.", href: "/docs/providers/silero", mark: "silero" },
@@ -90,7 +91,7 @@ const installation: DocPage = {
       "`npm install voiceai-sdk` will not give you this package. Until it is published, anything on npm under that name is someone else's.",
     ),
     h2("Packages for on-device models"),
-    p("Deepgram and the mock need nothing else. Models that run on your own hardware use optional packages, which the SDK loads only when you use them:"),
+    p("Deepgram, Sarvam and the mock need nothing else. Models that run on your own hardware use optional packages, which the SDK loads only when you use them:"),
     table(
       ["You use", "Install on a server", "Install in a browser app"],
       [
@@ -108,7 +109,7 @@ const installation: DocPage = {
       "`kokoro-js` 1.2 needs Transformers.js 3, which uses `onnxruntime-node` 1.21.0. Installing the latest of each gives you three copies of a runtime of about 100 MB.",
     ),
     h2("Set your keys"),
-    p("`deepgram()` reads `DEEPGRAM_API_KEY` from the environment, or takes `apiKey`. On-device models and the mock need no key."),
+    p("`deepgram()` reads `DEEPGRAM_API_KEY` from the environment, or takes `apiKey`. `sarvam()` does the same with `SARVAM_API_KEY`. On-device models and the mock need no key."),
     code("bash", `
       # .env
       DEEPGRAM_API_KEY=...
@@ -218,7 +219,7 @@ const choose: DocPage = {
     table(
       ["Place", "Good for", "Watch out for"],
       [
-        ["**Cloud** ([Deepgram](/docs/providers/deepgram))", "The best accuracy in our tests, streaming in both directions, no load on your hardware", "Needs a key and a network. Audio leaves your systems."],
+        ["**Cloud** ([Deepgram](/docs/providers/deepgram), [Sarvam](/docs/providers/sarvam))", "The best accuracy in our tests, streaming in both directions, no load on your hardware", "Needs a key and a network. Audio leaves your systems."],
         ["**Your server** ([Whisper, Moonshine](/docs/providers/whisper), [Kokoro](/docs/providers/kokoro))", "Audio stays with you. No per-minute bill. Works offline.", "Needs CPU. Speech generation was slower than real time on our test laptop."],
         ["**The user's device** (the same models, in a browser)", "Audio never leaves the page", "First visit downloads the models. Not tested in a browser yet."],
       ],
@@ -231,6 +232,7 @@ const choose: DocPage = {
         ["A phone or voice agent", "`deepgram()` for both directions, with `device.silero()` for turn detection"],
         ["Something that must keep working offline", "`[deepgram(), device.moonshine()]`, so it falls back when the network goes"],
         ["Something that must not send audio out", "`device.moonshine()` and `device.kokoro()`"],
+        ["An agent that speaks Hindi or another Indian language", "[`sarvam()`](/docs/providers/sarvam) with `language` set"],
         ["Transcripts in languages other than English", "`deepgram()`, or `device.whisper()` with `language` set"],
         ["Tests and CI", "`mock()`"],
       ],

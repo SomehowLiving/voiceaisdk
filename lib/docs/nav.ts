@@ -33,6 +33,7 @@ export const NAV: NavItem[] = [
     items: [
       link("Compare providers", "/docs/providers", "table"),
       link("Deepgram", "/docs/providers/deepgram", undefined, "deepgram"),
+      link("Sarvam", "/docs/providers/sarvam", undefined, "sarvam"),
       link("Whisper and Moonshine", "/docs/providers/whisper", undefined, "whisper"),
       link("Kokoro", "/docs/providers/kokoro", undefined, "kokoro"),
       link("Silero", "/docs/providers/silero", undefined, "silero"),

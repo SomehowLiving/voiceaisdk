@@ -20,6 +20,8 @@ export const metadata: Metadata = {
     "text-to-speech",
     "real-time audio",
     "Deepgram",
+    "Sarvam",
+    "Hindi voice agent",
     "Whisper",
     "Moonshine",
     "Kokoro",

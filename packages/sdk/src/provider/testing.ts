@@ -218,7 +218,8 @@ async function collect(output: AsyncIterable<Int16Array> | Promise<Int16Array>):
 }
 
 function normalize(text: string): string[] {
-  return text.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, " ").split(/\s+/).filter(Boolean);
+  // Marks (\p{M}) are the vowel signs of Hindi and many other languages, so words differ by them.
+  return text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s']/gu, " ").split(/\s+/).filter(Boolean);
 }
 
 /** Word-level edit distance divided by the expected word count. */
