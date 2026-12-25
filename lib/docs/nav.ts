@@ -33,6 +33,11 @@ export const NAV: NavItem[] = [
     items: [
       link("Compare providers", "/docs/providers", "table"),
       link("Deepgram", "/docs/providers/deepgram", undefined, "deepgram"),
+      link("ElevenLabs", "/docs/providers/elevenlabs", undefined, "elevenlabs"),
+      link("Cartesia", "/docs/providers/cartesia", undefined, "cartesia"),
+      link("AssemblyAI", "/docs/providers/assemblyai", undefined, "assemblyai"),
+      link("OpenAI", "/docs/providers/openai", undefined, "openai"),
+      link("Groq", "/docs/providers/groq", undefined, "groq"),
       link("Sarvam", "/docs/providers/sarvam", undefined, "sarvam"),
       link("Whisper and Moonshine", "/docs/providers/whisper", undefined, "whisper"),
       link("Kokoro", "/docs/providers/kokoro", undefined, "kokoro"),
@@ -75,6 +80,7 @@ export const NAV: NavItem[] = [
     items: [
       link("How it works", "/docs/concepts/how-it-works"),
       link("Placement and fallback", "/docs/concepts/placement-and-fallback"),
+      link("Automatic providers", "/docs/concepts/auto"),
       link("Sessions and keys", "/docs/concepts/sessions-and-keys"),
       link("Speech-to-text", "/docs/concepts/speech-to-text"),
       link("Text-to-speech", "/docs/concepts/text-to-speech"),
@@ -88,6 +94,8 @@ export const NAV: NavItem[] = [
     icon: "library",
     items: [
       link("Session API", "/docs/reference/session"),
+      link("Agent", "/docs/reference/agent"),
+      link("Commands", "/docs/reference/commands"),
       link("Errors", "/docs/reference/errors"),
       link("Capabilities", "/docs/reference/capabilities"),
       link("Benchmarks", "/docs/reference/benchmarks"),

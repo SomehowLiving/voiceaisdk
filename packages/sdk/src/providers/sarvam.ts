@@ -119,8 +119,9 @@ export function sarvam(options: SarvamOptions = {}): Provider {
     capabilities: { streamingStt: true, streamingTts: true, wordTimings: true, voices: true },
     sampleRates: { input: [16000, 8000], output: [24000, 16000, 8000, 22050] },
     languages: [...Object.keys(VOICES), "or", ...LISTEN_ONLY],
+    speaks: [...Object.keys(VOICES), "or"],
     available() {
-      if (!apiKey()) return "no SARVAM_API_KEY or apiKey";
+      if (!apiKey()) return "no SARVAM_API_KEY";
       if (typeof navigator !== "undefined" && (navigator as { onLine?: boolean }).onLine === false) return "offline";
       return true;
     },

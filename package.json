@@ -11,6 +11,7 @@
     "lint": "eslint",
     "test:sdk": "npm test -w voiceai-sdk",
     "talk": "node scripts/talk.mjs",
+    "docs:providers": "node scripts/provider-table.mjs",
     "check:docs": "node scripts/check-docs.mjs"
   },
   "dependencies": {

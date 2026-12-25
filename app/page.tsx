@@ -100,8 +100,8 @@ export default function Home() {
               Local, cloud, or in-memory.
             </h2>
             <p className={h.lede}>
-              Test with scripted audio, run Whisper, Moonshine and Kokoro on your own machine, or send audio to
-              Deepgram, or to Sarvam for Hindi and other Indian languages. The API stays the same.{" "}
+              Test with scripted audio, run Whisper, Moonshine and Kokoro on your own machine, or pick from
+              seven cloud services, including ElevenLabs, Cartesia and Deepgram. The API stays the same.{" "}
               <Link href="/docs/reference/benchmarks">See how they benchmark</Link>.
             </p>
           </div>

@@ -3,7 +3,7 @@ import { splitAtPauses } from "../audio/split.ts";
 import { VoiceError } from "../errors.ts";
 import { createProvider } from "../provider/index.ts";
 import type { Provider } from "../types.ts";
-import { hasWebGpu, importPeer, lazy, modelHost, type ModelProvider, SerialQueue } from "./runtime.ts";
+import { modelAvailable, hasWebGpu, importPeer, lazy, modelHost, type ModelProvider, SerialQueue } from "./runtime.ts";
 import { isolatedPipeline, type Isolated } from "./worker-host.ts";
 
 /** A clip that never gets louder than this (-60 dBFS) is silence, which Whisper answers with invented words such as "you". */
@@ -78,10 +78,7 @@ function speechModel(name: string, defaults: { model: string; languages?: string
       capabilities: {},
       sampleRates: { input: [16000] },
       languages: defaults.languages,
-      available() {
-        if (!server && typeof WebAssembly !== "object") return "WebAssembly is not available";
-        return true;
-      },
+      available: () => modelAvailable(server, "@huggingface/transformers", options.load),
       async transcribe(audio, ctx) {
         ctx.signal.throwIfAborted();
         const options = defaults.multilingual && ctx.language ? { language: ctx.language, task: "transcribe" } : {};

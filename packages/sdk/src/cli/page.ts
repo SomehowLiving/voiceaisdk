@@ -1,4 +1,58 @@
-:root {
+// The talk page. It lives in strings so that the command needs no files besides the compiled ones.
+
+export const page = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Talk to the SDK</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/sdk/cli/client.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Talk to the SDK</h1>
+        <p id="state" role="status">Pick a setup, then start.</p>
+      </header>
+
+      <form id="setup">
+        <fieldset class="wide">
+          <legend>Language</legend>
+          <label><input type="radio" name="language" value="en" checked /><span><b>English</b><small id="en-note"></small></span></label>
+          <label><input type="radio" name="language" value="hi" /><span><b lang="hi">हिन्दी</b><small id="hi-note"></small></span></label>
+        </fieldset>
+        <fieldset>
+          <legend><label class="plain" for="listen">Who listens</label></legend>
+          <select id="listen" name="listen"></select>
+        </fieldset>
+        <fieldset>
+          <legend><label class="plain" for="speak">Who speaks</label></legend>
+          <select id="speak" name="speak"></select>
+        </fieldset>
+        <fieldset class="wide">
+          <legend>Who answers</legend>
+          <label><input type="radio" name="answers" value="model" /><span><b>A language model</b><small id="model-note"></small></span></label>
+          <label><input type="radio" name="answers" value="repeat" /><span><b>An echo</b><small>Repeats what you say</small></span></label>
+        </fieldset>
+      </form>
+
+      <div id="controls">
+        <button id="call" type="button">Start talking</button>
+        <button id="mute" type="button" hidden aria-pressed="false">Mute</button>
+        <div id="level" aria-hidden="true"><i></i></div>
+        <p id="hint">Use headphones if you can. Talk over the reply to interrupt it.</p>
+      </div>
+
+      <section id="talk" aria-label="Conversation" aria-live="polite"></section>
+
+      <footer id="stages" hidden></footer>
+    </main>
+  </body>
+</html>
+`;
+
+export const style = `:root {
   color-scheme: dark;
   --bg: #0b0b0c;
   --panel: #131315;
@@ -60,6 +114,11 @@ label {
   padding: 12px 14px;
   cursor: pointer;
 }
+.plain {
+  display: inline;
+  border: 0;
+  padding: 0;
+}
 label + label {
   border-top: 0;
 }
@@ -80,6 +139,18 @@ label:has(:disabled) {
   color: var(--dim);
 }
 label:has(:focus-visible) {
+  outline: 2px solid var(--amber);
+  outline-offset: -2px;
+}
+select {
+  width: 100%;
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 12px 14px;
+}
+select:focus-visible {
   outline: 2px solid var(--amber);
   outline-offset: -2px;
 }
@@ -213,3 +284,4 @@ button:focus-visible {
 #talk > .note:not(:has(+ .note)) {
   padding-bottom: 12px;
 }
+`;

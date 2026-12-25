@@ -2,6 +2,7 @@ import { decodeClip, iterateBytes, readAllBytes, StreamDecoder, type AudioInput,
 import { concatPcm, msToSamples, samplesToMs } from "./audio/pcm.ts";
 import { resample, Resampler } from "./audio/resample.ts";
 import { isAbortError, toVoiceError, VoiceError } from "./errors.ts";
+import type { AutoInput } from "./auto.ts";
 import { StageSlot, type StageInput } from "./placement.ts";
 import { Speech, type SpeakResult, type SpeechFormat, type SynthChunk } from "./speech.ts";
 import type { Transport } from "./transport.ts";
@@ -59,7 +60,7 @@ export interface Pipeline {
   vad?: StageInput;
 }
 
-export type SessionInput = Provider | Pipeline;
+export type SessionInput = Provider | Pipeline | AutoInput;
 
 export interface TranscribeOptions {
   signal?: AbortSignal;
@@ -101,7 +102,11 @@ export interface TurnContext {
 }
 
 export type TurnReply = string | AsyncIterable<string> | null | undefined | void;
-export type TurnHandler = (text: string, ctx: TurnContext) => TurnReply | Promise<TurnReply>;
+export interface TurnHandler {
+  (text: string, ctx: TurnContext): TurnReply | Promise<TurnReply>;
+  /** Said when `converse` starts. The caller can talk over it like over any reply. */
+  readonly greeting?: string;
+}
 
 export interface TurnMetrics {
   turn: number;
@@ -150,6 +155,8 @@ const OPTION_KEYS = new Set([
   "metadata",
 ]);
 const SAMPLE_RATES = [8000, 16000, 24000, 48000];
+/** How much audio `listen` keeps to replay when a provider fails before it has transcribed it. */
+const MAX_REPLAY_MS = 60_000;
 
 interface ActiveSpeech {
   id: string;
@@ -211,7 +218,7 @@ export class Session implements AsyncDisposable {
   #hardTimer: ReturnType<typeof setTimeout> | undefined;
   #idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-  private constructor(input: SessionInput, options: SessionOptions) {
+  private constructor(input: Provider | Pipeline, options: SessionOptions) {
     this.id = makeId("ses");
     this.key = options.key;
     this.startedAt = new Date();
@@ -242,7 +249,7 @@ export class Session implements AsyncDisposable {
   }
 
   /** @internal Use `createSession`. */
-  static async create(input: SessionInput, options: SessionOptions = {}): Promise<Session> {
+  static async create(input: Provider | Pipeline, options: SessionOptions = {}): Promise<Session> {
     const session = new Session(input, options);
     try {
       for (const slot of Object.values(session.#stages)) await slot.init();
@@ -397,8 +404,11 @@ export class Session implements AsyncDisposable {
     const language = options.language ?? this.language;
     const decoder = new StreamDecoder({ encoding: this.encoding, sampleRate: this.sampleRate });
 
-    // Decoded audio goes to whichever provider is current; after a fallback the next one gets the rest.
+    // Decoded audio goes to whichever provider is current. What it has not turned into a final transcript yet
+    // is kept, so that after a fallback the next provider hears those words too.
     let target = new AsyncQueue<Int16Array>();
+    let unheard: { pcm: Int16Array; startMs: number }[] = [];
+    let positionMs = 0;
     let inputDone = false;
     let inputError: unknown;
     const pump = (async () => {
@@ -408,7 +418,11 @@ export class Session implements AsyncDisposable {
           const pcm = decoder.push(bytes);
           if (!pcm.length) continue;
           this.#touch();
-          this.#usage.audioInMs += samplesToMs(pcm.length, decoder.sampleRate ?? this.sampleRate);
+          const ms = samplesToMs(pcm.length, decoder.sampleRate ?? this.sampleRate);
+          this.#usage.audioInMs += ms;
+          unheard.push({ pcm, startMs: positionMs });
+          positionMs += ms;
+          while (unheard[0].startMs < positionMs - MAX_REPLAY_MS) unheard.shift();
           target.push(pcm);
         }
       } catch (error) {
@@ -420,11 +434,17 @@ export class Session implements AsyncDisposable {
     })();
 
     let provider = slot.current;
+    // Where in the stream the current provider started. Its own times count from there.
+    let offsetMs = 0;
     try {
       for (;;) {
         try {
           const rate = decoder.sampleRate ?? this.sampleRate;
-          for await (const event of this.#listenWith(provider, target, () => decoder.sampleRate ?? rate, language, signal)) {
+          for await (const heard of this.#listenWith(provider, target, () => decoder.sampleRate ?? rate, language, signal)) {
+            const event = offsetMs ? shiftEvent(heard, offsetMs) : heard;
+            if (event.type === "final") {
+              unheard = unheard.filter((chunk, i) => (unheard[i + 1]?.startMs ?? positionMs) > event.endMs);
+            }
             this.#emitter.emit("transcript", event);
             yield event;
           }
@@ -432,10 +452,12 @@ export class Session implements AsyncDisposable {
         } catch (thrown) {
           if (signal.aborted || isAbortError(thrown) || thrown === inputError) throw this.#rethrow(thrown);
           const error = toVoiceError(thrown, provider.name) as VoiceError;
-          const next = inputDone ? undefined : await slot.fallBack(provider, error);
+          const next = await slot.fallBack(provider, error);
           if (!next || next === provider) throw error;
           provider = next;
           const fresh = new AsyncQueue<Int16Array>();
+          offsetMs = Math.round(unheard[0]?.startMs ?? positionMs);
+          for (const chunk of unheard) fresh.push(chunk.pcm);
           target = fresh;
           if (inputDone) fresh.end(inputError);
         }
@@ -550,12 +572,19 @@ export class Session implements AsyncDisposable {
     this.#conversing = true;
     try {
       if (this.#transport) {
-        await this.#runTransport(handler, this.#transport);
+        const turns = this.#runTransport(handler, this.#transport);
+        // It listens from the start, so the greeting can be interrupted.
+        if (handler.greeting) this.#greet(handler.greeting).catch((error) => this.#report(error));
+        await turns;
         return;
       }
       const scripted = this.#stages.stt!.current.scriptedTurns?.();
       if (!scripted) {
         throw new VoiceError("unsupported", { message: "converse() needs a transport. Call session.connect(transport) first." });
+      }
+      if (handler.greeting) {
+        const { heard } = await this.#simulate(handler.greeting, this.#closer.signal);
+        this.#history.push({ role: "assistant", text: heard });
       }
       for await (const text of scripted) {
         if (this.closed) break;
@@ -1071,6 +1100,21 @@ export class Session implements AsyncDisposable {
     this.#emitter.emit("transcript", event);
   }
 
+  /** The language model should know how the conversation started, and how much of it was heard. */
+  async #greet(greeting: string): Promise<void> {
+    const { ok, text } = await this.#sayText(greeting);
+    if (text) this.#history.push(ok ? { role: "assistant", text } : { role: "assistant", text, interrupted: true });
+  }
+
+  #report(error: unknown): void {
+    if (!this.closed && !isAbortError(error)) this.#emitter.emit("error", toVoiceError(error, this.provider) as VoiceError);
+  }
+
+  /** @internal Used by `agent`, which goes on talking after an error. */
+  _report(error: VoiceError): void {
+    this.#report(error);
+  }
+
   /** @internal */
   get _closeSignal(): AbortSignal {
     return this.#closer.signal;
@@ -1147,11 +1191,17 @@ class CallerTurn {
 
 // ------------------------------------------------------------------ public helpers
 
-export function createSession(input: SessionInput, options: SessionOptions = {}): Promise<Session> {
+export async function createSession(input: SessionInput, options: SessionOptions = {}): Promise<Session> {
+  if (isAuto(input)) {
+    if (options.voice !== undefined) {
+      throw new VoiceError("unsupported", { message: "auto() may pick any provider, and each has its own voices. Set the voice on a provider: auto({ providers: [cartesia({ voice })] })" });
+    }
+    input = input.pipeline(options);
+  }
   if (options.key !== undefined) {
     const names = providerNames(input);
     for (const session of registry.values()) {
-      if (session.key === options.key && !session.closed && sameProviders(session, names)) return Promise.resolve(session);
+      if (session.key === options.key && !session.closed && sameProviders(session, names)) return session;
     }
   }
   return Session.create(input, options);
@@ -1180,11 +1230,15 @@ export async function listVoices(provider: Provider, options: { signal?: AbortSi
 
 // ------------------------------------------------------------------ internals
 
+function isAuto(input: SessionInput): input is AutoInput {
+  return typeof input === "object" && input !== null && typeof (input as AutoInput).pipeline === "function";
+}
+
 function isProvider(value: unknown): value is Provider {
   return typeof value === "object" && value !== null && typeof (value as Provider).name === "string" && "capabilities" in value;
 }
 
-function toPipeline(input: SessionInput): Pipeline {
+function toPipeline(input: Provider | Pipeline): Pipeline {
   if (isProvider(input)) {
     return {
       stt: input.transcribe || input.listen ? input : undefined,
@@ -1200,7 +1254,7 @@ function toPipeline(input: SessionInput): Pipeline {
   return input;
 }
 
-function providerNames(input: SessionInput): string[] {
+function providerNames(input: Provider | Pipeline): string[] {
   if (isProvider(input)) return [input.name];
   const names = new Set<string>();
   for (const value of Object.values(input) as StageInput[]) {
@@ -1300,6 +1354,11 @@ function heardText(segments: ActiveSpeech["segments"], played: number, sampleRat
 function sumHeard(speech: ActiveSpeech, transport: Transport): number {
   const first = speech.segments.find(Boolean);
   return first ? Math.max(0, transport.played() - first.start) : 0;
+}
+
+function shiftEvent(event: TranscriptEvent, ms: number): TranscriptEvent {
+  const shift = <T extends { startMs: number; endMs: number }>(timed: T): T => ({ ...timed, startMs: timed.startMs + ms, endMs: timed.endMs + ms });
+  return { ...shift(event), ...(event.words ? { words: event.words.map(shift) } : {}) };
 }
 
 function sum(chunks: Int16Array[]): number {

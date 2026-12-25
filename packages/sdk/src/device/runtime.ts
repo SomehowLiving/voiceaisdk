@@ -65,6 +65,18 @@ export async function importPeer<T>(name: string): Promise<T> {
   return (await import(/* @vite-ignore */ /* webpackIgnore: true */ specifier)) as T;
 }
 
+/** Whether a model can run here: on a server its package must be installed, unless `load` brings it; elsewhere it needs WebAssembly. */
+export function modelAvailable(server: boolean, peer: string, load?: unknown): true | string {
+  if (!server) return typeof WebAssembly === "object" ? true : "WebAssembly is not available";
+  if (load || typeof import.meta.resolve !== "function") return true;
+  try {
+    import.meta.resolve(peer);
+    return true;
+  } catch {
+    return `install ${peer}`;
+  }
+}
+
 /** Runs async work one call at a time. Model sessions are not safe to call concurrently. */
 export class SerialQueue {
   #tail: Promise<unknown> = Promise.resolve();

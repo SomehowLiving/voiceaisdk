@@ -4,8 +4,8 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "start": "bun server.ts",
-    "typecheck": "tsc -p ."
+    "start": "voiceai-sdk talk",
+    "doctor": "voiceai-sdk doctor"
   },
   "dependencies": {
     "@huggingface/transformers": "^3.8.1",

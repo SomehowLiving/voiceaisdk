@@ -1,4 +1,5 @@
-import type { StageName, StagePlacement, TurnMetrics } from "voiceai-sdk";
+import type { StageName } from "../types.ts";
+import type { StagePlacement, TurnMetrics } from "../session.ts";
 
 export type Language = "en" | "hi";
 
@@ -6,7 +7,7 @@ export type Language = "en" | "hi";
 export type ServerMessage =
   | { type: "ready"; stages: Partial<Record<StageName, StagePlacement>>; silenceMs: number }
   | { type: "status"; text: string }
-  /** Something in the cloud stopped answering, so this computer took over. */
+  /** A provider failed or stopped answering, so another one took over. */
   | { type: "switched"; stages: Partial<Record<StageName, StagePlacement>>; text: string }
   | { type: "said"; text: string; final: boolean }
   /** `first` starts a new reply. If the last one was never spoken, this one replaces it. */
@@ -17,11 +18,19 @@ export type ServerMessage =
   | { type: "timing"; metrics: TurnMetrics }
   | { type: "problem"; text: string };
 
-export interface Setup {
+export interface Choice {
+  /** The provider's name, or `"auto"`. */
+  id: string;
+  title: string;
+  local: boolean;
   /** `true`, or why it can't be used. */
-  cloud: true | string;
-  cloudHindi: true | string;
-  local: true | string;
+  ready: true | string;
+}
+
+export interface Setup {
+  /** What can listen and speak in each language, in the order `auto()` tries it. */
+  listen: Record<Language, Choice[]>;
+  speak: Record<Language, Choice[]>;
   /** The language model that answers, if there is one. */
   model: string | undefined;
 }

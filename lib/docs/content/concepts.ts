@@ -79,10 +79,11 @@ const placement: DocPage = {
         "provider": "moonshine",
         "placement": "server",
         "candidates": ["deepgram", "moonshine"],
-        "skipped": [{ "provider": "deepgram", "reason": "no DEEPGRAM_API_KEY, apiKey or accessToken" }]
+        "skipped": [{ "provider": "deepgram", "reason": "no DEEPGRAM_API_KEY" }]
       }
     `),
     p("If nothing in a list can run, `createSession` throws `unsupported` and names every reason."),
+    p("To build these lists from the keys you have, use [`auto()`](/docs/concepts/auto)."),
     h2("Moving on after a failure"),
     ul(
       "**Transcription** is repeated on the next provider with the same audio, so the caller's words are not lost.",
@@ -101,6 +102,49 @@ const placement: DocPage = {
       ],
     ),
     note(undefined, "The same `device.moonshine()` reports `server` in Node and `device` in a browser."),
+  ],
+};
+
+const automatic: DocPage = {
+  slug: "concepts/auto",
+  title: "Automatic providers",
+  description: "Let the SDK choose who listens and who speaks, from the keys you have and the language of the session.",
+  section,
+  blocks: [
+    p("Pass `auto()` where a provider goes. It lists every built-in provider that knows the session's language, and the session uses the first one that is ready:"),
+    ts(`
+      import { auto, createSession } from "voiceai-sdk";
+
+      await using session = await createSession(auto(), { language: "hi" });
+
+      console.log(session.placement.stt); // who listens, who comes next, and who was skipped and why
+    `),
+    p("If that one fails during a call, the next one takes over, like with [any list](/docs/concepts/placement-and-fallback). `npx voiceai-sdk doctor` prints the same choice without starting a session."),
+    h2("The order"),
+    ul(
+      "**Sarvam first for Indian languages**, because that is what it is made for. In English it comes after the others.",
+      "**Then providers that can both listen and speak** the language: Deepgram, Cartesia, ElevenLabs, AssemblyAI.",
+      "**Then the rest** in the cloud.",
+      "**Models on this machine last**, when their packages are installed. Silero detects speech if it is there, and a simple level detector otherwise.",
+    ),
+    note("Not a ranking", "The order is fixed. It is not based on speed, price or accuracy, because we have no numbers good enough for that. Name a provider yourself when it matters."),
+    p("A key that is set but refused is only noticed when it is used. Then the session moves on. Run `npx voiceai-sdk doctor --live` to find out before a caller does."),
+    h2("Keep audio on this machine"),
+    p('`prefer: "private"` leaves out every cloud provider, including your own ones. If nothing on this machine knows the language, `createSession` throws instead of using the cloud.'),
+    ts(`
+      import { auto, createSession } from "voiceai-sdk";
+
+      await using session = await createSession(auto({ prefer: "private", cacheDir: "/var/models" }));
+    `),
+    h2("Put your own choice first"),
+    p("`providers` go before the built-in ones. One with the same name replaces the built-in one, which is how you change its options:"),
+    ts(`
+      import { auto, createSession } from "voiceai-sdk";
+      import { cartesia } from "voiceai-sdk/cartesia";
+
+      await using session = await createSession(auto({ providers: [cartesia({ timeoutMs: 2000 })] }));
+    `),
+    p("`timeoutMs` sets how long a built-in cloud provider may stay silent before the next one takes over. The default here is 5000. The session's `voice` option is refused with `auto()`, because every provider has its own voices."),
   ],
 };
 
@@ -197,7 +241,7 @@ const speechToText: DocPage = {
     ),
     p("Providers that can't stream, such as Whisper, still work with `listen`: the session cuts the audio at pauses and yields a `final` for each stretch. Check `session.capabilities.streamingStt` if you need partials."),
     h2("Language"),
-    p("Set `language` on the session, or per call. Moonshine only knows English and refuses anything else. Whisper assumes English unless you say otherwise. What Deepgram does without it depends on the model. Sarvam detects the language itself."),
+    p("Set `language` on the session, or per call. Moonshine only knows English and refuses anything else. Whisper assumes English unless you say otherwise. What Deepgram does without it depends on the model. The other cloud providers detect the language themselves."),
     h2("What goes in"),
     p("`transcribe` accepts a `Uint8Array`, `ArrayBuffer`, `Blob`, 16-bit samples, or a stream. WAV is recognized by its header. Anything else is read as raw audio in the session's `encoding` and `sampleRate`. See [Latency and audio formats](/docs/guides/latency-and-audio)."),
   ],
@@ -240,13 +284,13 @@ const textToSpeech: DocPage = {
     `),
     p("The session collects text until it has a sentence, then sends that to the provider. This is what `converse` does with a stream from your handler."),
     h2("Language"),
-    p("With Deepgram and Sarvam, the session's `language` picks a voice that speaks it. If the provider has none, `speak` fails with `unsupported`. Kokoro only speaks English."),
+    p("With a cloud provider, the session's `language` picks a voice that speaks it. If the provider has none, `speak` fails with `unsupported`. ElevenLabs uses one voice for all of its languages. Kokoro only speaks English."),
     h2("Options"),
     table(
       ["Option", "What it does"],
       [
         ["`voice`", "A voice id from `listVoices(provider)`. Overrides the session's `voice`."],
-        ["`speed`", "`1` is normal. Kokoro and Sarvam support it; Deepgram refuses it."],
+        ["`speed`", "`1` is normal. Kokoro, Sarvam, ElevenLabs and Cartesia support it; Deepgram, AssemblyAI and Groq refuse it."],
         ["`format`", "`pcm16` (default), `wav` or `mulaw`."],
         ["`signal`", "Cancel it."],
       ],
@@ -352,4 +396,4 @@ const lifecycle: DocPage = {
   ],
 };
 
-export const conceptPages: DocPage[] = [howItWorks, placement, sessionsAndKeys, speechToText, textToSpeech, audioStreaming, lifecycle];
+export const conceptPages: DocPage[] = [howItWorks, placement, automatic, sessionsAndKeys, speechToText, textToSpeech, audioStreaming, lifecycle];

@@ -1,5 +1,5 @@
-import { connectAudioSocket, type AudioSocket } from "voiceai-sdk/browser";
-import type { ServerMessage, Setup } from "./messages.ts";
+import { connectAudioSocket, type AudioSocket } from "../transports/browser.ts";
+import type { Choice, Language, ServerMessage, Setup } from "./messages.ts";
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const state = $("#state");
@@ -19,31 +19,49 @@ function show(text: string, problem = false) {
 /* ---------- Setup ---------- */
 
 const setup: Setup = await (await fetch("/setup")).json();
-if (setup.cloudHindi !== true) {
-  option("language", "hi").disabled = true;
-  $("#hindi-note").textContent = setup.cloudHindi;
+const usable = (choices: Choice[]) => choices.filter(({ ready }) => ready === true);
+const works = (language: Language) => usable(setup.listen[language]).length > 0 && usable(setup.speak[language]).length > 0;
+
+function fill(select: HTMLSelectElement, choices: Choice[]) {
+  const before = select.value;
+  const entry = (value: string, label: string, ready: true | string = true) => {
+    const item = new Option(ready === true ? label : `${label}: ${ready}`, value);
+    item.disabled = ready !== true;
+    return item;
+  };
+  const first = usable(choices)[0];
+  const group = (label: string, local: boolean) => {
+    const part = document.createElement("optgroup");
+    part.label = label;
+    part.append(...choices.filter((choice) => choice.local === local).map(({ id, title, ready }) => entry(id, title, ready)));
+    return part;
+  };
+  select.replaceChildren(
+    entry("auto", first ? `Automatic (${first.title})` : "Nothing is ready"),
+    ...[group("Cloud", false), group("This computer", true)].filter((part) => part.children.length),
+  );
+  // Keep the choice when it also works in the other language.
+  select.value = choices.some(({ id, ready }) => id === before && ready === true) ? before : "auto";
 }
-/** Hindi runs in one place only, and English where it can. */
-function showPlaces() {
-  const hindi = option("language", "hi").checked;
-  const cloud = hindi ? setup.cloudHindi : setup.cloud;
-  const local = hindi ? "Can't speak Hindi yet" : setup.local;
-  option("where", "cloud").disabled = cloud !== true;
-  option("where", "local").disabled = local !== true;
-  $("#cloud-note").textContent = cloud === true ? `${hindi ? "Sarvam" : "Deepgram"} listens and speaks` : cloud;
-  $("#local-note").textContent = local === true ? "Moonshine listens, Kokoro speaks" : local;
-  if (!choices.querySelector('input[name="where"]:checked:enabled')) option("where", cloud === true ? "cloud" : "local").checked = true;
+function showChoices() {
+  const language: Language = option("language", "hi").checked ? "hi" : "en";
+  fill($<HTMLSelectElement>("#listen"), setup.listen[language]);
+  fill($<HTMLSelectElement>("#speak"), setup.speak[language]);
 }
-$("#model-note").textContent = setup.model ?? "Set GROQ_API_KEY to use one";
+for (const language of ["en", "hi"] as const) {
+  const [listen, speak] = [usable(setup.listen[language]).length, usable(setup.speak[language]).length];
+  option("language", language).disabled = !works(language);
+  $(`#${language}-note`).textContent = works(language) ? `${listen} can listen, ${speak} can speak` : `Nothing here can ${listen ? "speak" : "listen to"} it yet`;
+}
+if (!works("en") && works("hi")) option("language", "hi").checked = true;
+$("#model-note").textContent = setup.model ?? "Set GROQ_API_KEY or TALK_MODEL to use one";
 option("answers", "model").disabled = !setup.model;
-if (setup.cloud !== true && setup.local !== true && setup.cloudHindi === true) option("language", "hi").checked = true;
-showPlaces();
-choices.addEventListener("change", showPlaces);
 option("answers", setup.model ? "model" : "repeat").checked = true;
-if (setup.cloud !== true && setup.local !== true && setup.cloudHindi !== true) {
-  option("language", "en").disabled = true;
+showChoices();
+for (const language of ["en", "hi"]) option("language", language).addEventListener("change", showChoices);
+if (!works("en") && !works("hi")) {
   callButton.disabled = true;
-  show("No setup is ready. See examples/talk/README.md.", true);
+  show("Nothing is ready yet. The terminal says what is missing.", true);
 }
 
 /* ---------- The conversation on screen ---------- */

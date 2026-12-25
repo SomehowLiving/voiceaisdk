@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { pcmToBytes } from "../src/audio/pcm.ts";
 import { encodeWav } from "../src/audio/wav.ts";
 import { createSession, getSession, listSessions, listVoices, type Session, VoiceError } from "../src/index.ts";
 import { createProvider, defineProvider } from "../src/provider/index.ts";
@@ -89,6 +90,47 @@ describe("listen", () => {
     const finals: string[] = [];
     for await (const event of session.listen(audio())) if (event.type === "final") finals.push(event.text);
     assert.equal(finals.length, 2);
+  });
+
+  test("a provider that takes over hears what the failed one had not finished", async () => {
+    const second = (ms: number) => Math.round(ms / 100) / 10;
+    const listener = (name: string, failAfter?: number) => {
+      const heard: number[] = [];
+      const provider = createProvider({
+        name,
+        async *listen(audio) {
+          let ms = 0;
+          for await (const chunk of audio) {
+            ms += chunk.length / 16;
+            heard.push(chunk[0]);
+            if (failAfter && heard.length === 1) yield { type: "final", text: `${name} one`, startMs: 0, endMs: ms };
+            if (heard.length === failAfter) throw new VoiceError("network", { provider: name });
+          }
+          yield { type: "final", text: `${name} rest`, startMs: 0, endMs: ms, words: [{ text: "rest", startMs: 0, endMs: ms }] };
+        },
+      });
+      return { provider, heard };
+    };
+    const chunk = (mark: number) => pcmToBytes(new Int16Array(16000).fill(mark));
+    // The input may still be running when the first provider fails, or it may have ended already.
+    for (const live of [true, false]) {
+      const first = listener("first", 3);
+      const backup = listener("backup");
+      await using session = await createSession({ stt: [first.provider, backup.provider] });
+      async function* audio() {
+        for (const mark of [1, 2, 3, 4]) {
+          if (live) await tick(5);
+          yield chunk(mark);
+        }
+      }
+      const events: string[] = [];
+      for await (const event of session.listen(audio())) {
+        events.push(`${event.text} ${second(event.startMs)}-${second(event.endMs)}`);
+        if (event.words) assert.deepEqual(event.words, [{ text: "rest", startMs: event.startMs, endMs: event.endMs }]);
+      }
+      assert.deepEqual(backup.heard, [2, 3, 4], "only audio without a final transcript is replayed");
+      assert.deepEqual(events, ["first one 0-1", "backup rest 1-4"], "times stay relative to the whole stream");
+    }
   });
 
   test("stopping early does not hang on an endless input", async () => {

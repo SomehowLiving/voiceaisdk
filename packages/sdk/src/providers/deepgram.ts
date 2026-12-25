@@ -117,8 +117,9 @@ export function deepgram(options: DeepgramOptions = {}): Provider {
       voices: true,
     },
     sampleRates: { output: TTS_RATES },
+    speaks: Object.keys(VOICES),
     available() {
-      if (!options.accessToken && !apiKey()) return "no DEEPGRAM_API_KEY, apiKey or accessToken";
+      if (!options.accessToken && !apiKey()) return "no DEEPGRAM_API_KEY";
       if (typeof navigator !== "undefined" && (navigator as { onLine?: boolean }).onLine === false) return "offline";
       return true;
     },

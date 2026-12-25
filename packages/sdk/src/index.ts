@@ -1,6 +1,9 @@
 // `await using` needs Symbol.asyncDispose. Runtimes older than Node 24 lack it.
 (Symbol as { asyncDispose?: symbol }).asyncDispose ??= Symbol.for("Symbol.asyncDispose");
 
+export { agent, type Agent, type AgentMessage, type AgentModel, type AgentOptions, type AgentTool, type ModelRequest } from "./agent.ts";
+export { auto, type AutoInput, type AutoOptions } from "./auto.ts";
+export { chatModel, type ChatModelOptions } from "./model.ts";
 export {
   createSession,
   getSession,
