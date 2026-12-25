@@ -28,6 +28,7 @@ const sources = [
 ];
 
 const problems = [];
+if (!(await import("./provider-table.mjs")).upToDate()) problems.push("lib/docs/provider-table.ts is out of date: run `npm run docs:providers`");
 
 /* ---------- Links ---------- */
 
@@ -65,7 +66,9 @@ for (const { href, blocks } of sources) {
       writeFileSync(out + name, `${sample.code}\nexport {};\n`);
       const imports = [...sample.code.matchAll(/from "([^"]+)"/g)].map((match) => match[1]);
       const offline = /^(node:.*|voiceai-sdk(\/(mock|audio|provider|provider\/testing))?)$/;
-      if (imports.length && imports.every((name) => offline.test(name))) runnable.push(name);
+      // auto() needs a key or an installed model.
+      const needsSetup = /\bauto\(/.test(sample.code);
+      if (imports.length && !needsSetup && imports.every((name) => offline.test(name))) runnable.push(name);
     }
   }
 }

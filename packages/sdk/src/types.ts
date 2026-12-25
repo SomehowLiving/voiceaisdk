@@ -84,6 +84,8 @@ export interface Provider {
   readonly sampleRates?: { input?: readonly number[]; output?: readonly number[] };
   /** Language codes the provider accepts. Leave out to accept any. */
   readonly languages?: readonly string[];
+  /** Language codes `speak` has a voice for, when that is fewer than `languages`. */
+  readonly speaks?: readonly string[];
   /** Resolves `true` when the provider can run here, or a reason string when it cannot. */
   available?(): Promise<true | string> | true | string;
   transcribe?(audio: Int16Array, ctx: ProviderContext): Promise<ProviderTranscript>;

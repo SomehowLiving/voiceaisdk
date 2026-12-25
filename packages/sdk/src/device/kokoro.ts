@@ -3,7 +3,7 @@ import { resample } from "../audio/resample.ts";
 import { VoiceError } from "../errors.ts";
 import { createProvider } from "../provider/index.ts";
 import type { Provider, Voice } from "../types.ts";
-import { hasWebGpu, importPeer, lazy, modelHost, type ModelProvider, SerialQueue } from "./runtime.ts";
+import { modelAvailable, hasWebGpu, importPeer, lazy, modelHost, type ModelProvider, SerialQueue } from "./runtime.ts";
 import { isolatedKokoro, type Isolated } from "./worker-host.ts";
 
 /** The part of kokoro-js the SDK uses. */
@@ -80,10 +80,7 @@ export function kokoro(options: KokoroOptions = {}): ModelProvider {
     capabilities: { voices: true },
     sampleRates: { output: [24000] },
     languages: ["en"],
-    available() {
-      if (!server && typeof WebAssembly !== "object") return "WebAssembly is not available";
-      return true;
-    },
+    available: () => modelAvailable(server, "kokoro-js", options.load),
     async speak(text, ctx) {
       const tts = await engine();
       const raw = await queue.run(() => tts.generate(text, { voice: ctx.voice ?? options.voice ?? "af_heart", speed: ctx.speed ?? 1 }), ctx.signal);

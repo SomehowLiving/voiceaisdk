@@ -1,0 +1,197 @@
+import { readFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import { fileURLToPath } from "node:url";
+import { agent } from "../agent.ts";
+import type { ModelProvider } from "../device/index.ts";
+import { createSession, type Pipeline, type TurnContext } from "../session.ts";
+import { webSocketAudio } from "../transports/ws.ts";
+import type { Provider } from "../types.ts";
+import type { SocketLike } from "../util/socket.ts";
+import type { Language, ServerMessage } from "./messages.ts";
+import { page, style } from "./page.ts";
+import { answerModel, describe, PATIENCE_MS, providers, ready, titleOf } from "./setup.ts";
+import { acceptWebSocket } from "./socket.ts";
+
+const SILENCE_MS = 700;
+
+/** What the page itself says. */
+const LINES: Record<Language, { ask: string; repeat: string; unreachable: string; said: string }> = {
+  en: {
+    ask: "Hi, I'm listening. Ask me anything.",
+    repeat: "Hi, I'm listening. I'll repeat what you say.",
+    unreachable: "I can't reach the language model, so I'll repeat what you say. ",
+    said: "You said: ",
+  },
+  hi: {
+    ask: "नमस्ते, मैं सुन रही हूँ। आप कुछ भी पूछ सकते हैं।",
+    repeat: "नमस्ते, मैं सुन रही हूँ। आप जो कहेंगे, मैं वही दोहराऊँगी।",
+    unreachable: "मैं भाषा मॉडल तक नहीं पहुँच पा रही हूँ, इसलिए आपकी बात दोहराऊँगी। ",
+    said: "आपने कहा: ",
+  },
+};
+const INSTRUCTIONS: Record<Language, string> = {
+  en: "You are a friendly voice assistant in a demo of a voice SDK.",
+  // The default voices are women's.
+  hi: "You are a friendly voice assistant in a demo of a voice SDK. Use everyday spoken Hindi, keep common English words in English, and speak of yourself in the feminine.",
+};
+
+interface Wishes {
+  language: Language;
+  /** Provider names, or `"auto"`. */
+  listen: string;
+  speak: string;
+  answers: "model" | "repeat";
+}
+
+function reason(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  return error.cause instanceof Error && !error.message.includes(error.cause.message) ? `${error.message} (${error.cause.message})` : error.message;
+}
+
+/** Runs a server for the talk page on this computer. Resolves once it listens. */
+export async function startTalk({ port = 4010, log = console.log as (line: string) => void } = {}): Promise<{ url: string; server: Server }> {
+  const input = providers();
+  const model = answerModel();
+  const sdk = new URL("../", import.meta.url);
+  let calls = 0;
+
+  /** The chosen provider, then what this computer can do itself. Automatic keeps the whole list. */
+  function choose(language: Language, listen: string, speak: string): Pipeline {
+    const { vad, stt, tts } = input.pipeline({ language });
+    const only = (list: Provider[], name: string) => {
+      if (name === "auto") return list;
+      const chosen = list.find((provider) => provider.name === name);
+      if (!chosen) throw new Error(`${titleOf(name)} cannot do this in this language`);
+      return [chosen, ...list.filter((provider) => provider !== chosen && provider.placement !== "cloud")];
+    };
+    return { vad, stt: only(stt, listen), tts: only(tts, speak) };
+  }
+
+  async function talk(socket: SocketLike, { language, listen, speak, answers }: Wishes) {
+    const id = ++calls;
+    const say = LINES[language];
+    const note = (text: string) => log(`${new Date().toLocaleTimeString("en-GB")}  Call ${id}: ${text}`);
+    const audio = webSocketAudio(socket);
+    const tell = (message: ServerMessage) => {
+      if (socket.readyState === 1) socket.send(JSON.stringify(message));
+    };
+    try {
+      const pipeline = choose(language, listen, speak);
+      await using session = await createSession(pipeline, {
+        language,
+        vad: { silenceMs: SILENCE_MS },
+        idleTimeoutMs: 2 * 60_000,
+        timeoutMs: 15 * 60_000,
+      });
+      const { stt, tts } = session.placement;
+      note(`started in ${language === "hi" ? "Hindi" : "English"}, ${titleOf(stt!.provider)} listens, ${titleOf(tts!.provider)} speaks, ${answers === "model" ? `${model} answers` : "repeating"}`);
+
+      // Load what is needed now, and the backups in the background, so that switching to them is quick.
+      const loading: Promise<void>[] = [];
+      for (const [stage, list] of [[stt!, pipeline.stt], [tts!, pipeline.tts]] as const) {
+        for (const provider of list as Provider[]) {
+          if (provider.placement === "cloud" || (await ready(provider)) !== true) continue;
+          const loaded = (provider as ModelProvider).ext?.preload?.();
+          if (loaded && provider.name === stage.provider) loading.push(loaded);
+          else loaded?.catch((error: unknown) => note(`${titleOf(provider.name)} could not load: ${reason(error)}`));
+          break;
+        }
+      }
+      if (loading.length) {
+        tell({ type: "status", text: "Loading the models" });
+        await Promise.all(loading);
+      }
+
+      session.on("transcript", (e) => tell({ type: "said", text: e.text, final: e.type === "final" }));
+      session.on("speech.start", () => tell({ type: "speaking" }));
+      session.on("speech.end", ({ heard, text, interrupted }) => tell({ type: "spoken", heard, text, interrupted }));
+      session.on("metrics", (metrics) => tell({ type: "timing", metrics }));
+      session.on("error", (error) => {
+        note(`problem: ${reason(error)}`);
+        tell({ type: "problem", text: reason(error) });
+      });
+      session.on("placement", ({ stage, provider, from, error }) => {
+        if (!from) return;
+        const silent = error?.code === "timeout" || error?.code === "network";
+        const job = stage === "stt" ? "listening" : "speaking";
+        note(`${titleOf(provider)} took over ${job} from ${titleOf(from)}${error ? ` (${reason(error)})` : ""}`);
+        tell({ type: "switched", stages: session.placement, text: `${titleOf(from)} ${silent ? "stopped answering" : "failed"}, so ${titleOf(provider)} took over ${job}.` });
+      });
+
+      // An empty apology: the page says something more useful below.
+      const brain = answers === "model" && model ? agent({ model, instructions: INSTRUCTIONS[language], timeoutMs: PATIENCE_MS, apology: "" }) : undefined;
+      let unreachable = false;
+      async function* reply(text: string, ctx: TurnContext) {
+        let first = true;
+        const write = (piece: string) => {
+          tell({ type: "reply", text: piece, first });
+          first = false;
+          return piece;
+        };
+        if (brain && !unreachable) {
+          for await (const piece of brain(text, ctx)) yield write(piece);
+          if (!first) return;
+          // Waiting again on every turn would make the call unusable, so this lasts until the next call.
+          note("no answer from the language model, repeating from now on");
+          unreachable = true;
+          yield write(say.unreachable);
+        }
+        yield write(`${say.said}${text}`);
+      }
+
+      const greeting = brain ? say.ask : say.repeat;
+      session.connect(audio);
+      tell({ type: "ready", stages: session.placement, silenceMs: SILENCE_MS });
+      tell({ type: "reply", text: greeting, first: true });
+      await session.converse(Object.assign(reply, { greeting }));
+    } catch (error) {
+      // The first call to a missing key or package fails here.
+      if (socket.readyState === 1) {
+        note(`failed: ${reason(error)}`);
+        tell({ type: "problem", text: reason(error) });
+      }
+    } finally {
+      note("ended");
+      socket.close(1000);
+    }
+  }
+
+  const ours = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+  const server = createServer(async (request, response) => {
+    const send = (type: string, body: string | Buffer, status = 200) => {
+      response.writeHead(status, { "Content-Type": `${type}; charset=utf-8`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      response.end(body);
+    };
+    try {
+      if (!ours.has(request.headers.host ?? "")) return send("text/plain", "Forbidden", 403);
+      const { pathname } = new URL(request.url ?? "/", "http://localhost");
+      if (pathname === "/") return send("text/html", page);
+      if (pathname === "/style.css") return send("text/css", style);
+      if (pathname === "/setup") return send("application/json", JSON.stringify(await describe(input)));
+      // The page loads the SDK's own compiled files, so there is nothing to bundle. URL has already resolved any "..".
+      if (/^\/sdk\/[\w/-]+\.js$/.test(pathname)) return send("text/javascript", await readFile(fileURLToPath(new URL(pathname.slice(5), sdk))));
+      send("text/plain", "Not found", 404);
+    } catch {
+      if (!response.headersSent) send("text/plain", "Not found", 404);
+    }
+  });
+  server.on("upgrade", (request, stream, head) => {
+    const { pathname, searchParams: wish } = new URL(request.url ?? "/", "http://localhost");
+    // Any website can try to open a socket to this computer. Only this page may spend the API credit.
+    const origin = request.headers.origin?.replace(/^http:\/\//, "") ?? "";
+    if (pathname !== "/voice" || !ours.has(origin)) return void stream.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+    const socket = acceptWebSocket(request, stream, head);
+    if (!socket) return;
+    void talk(socket, {
+      language: wish.get("language") === "hi" ? "hi" : "en",
+      listen: wish.get("listen") ?? "auto",
+      speak: wish.get("speak") ?? "auto",
+      answers: wish.get("answers") === "model" && model ? "model" : "repeat",
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolve);
+  });
+  return { url: `http://localhost:${port}`, server };
+}

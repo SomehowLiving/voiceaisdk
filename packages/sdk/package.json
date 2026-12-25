@@ -9,6 +9,9 @@
   "engines": {
     "node": ">=22"
   },
+  "bin": {
+    "voiceai-sdk": "./dist/cli/index.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -37,6 +40,26 @@
     "./sarvam": {
       "types": "./dist/providers/sarvam.d.ts",
       "default": "./dist/providers/sarvam.js"
+    },
+    "./elevenlabs": {
+      "types": "./dist/providers/elevenlabs.d.ts",
+      "default": "./dist/providers/elevenlabs.js"
+    },
+    "./cartesia": {
+      "types": "./dist/providers/cartesia.d.ts",
+      "default": "./dist/providers/cartesia.js"
+    },
+    "./assemblyai": {
+      "types": "./dist/providers/assemblyai.d.ts",
+      "default": "./dist/providers/assemblyai.js"
+    },
+    "./openai": {
+      "types": "./dist/providers/openai.d.ts",
+      "default": "./dist/providers/openai.js"
+    },
+    "./groq": {
+      "types": "./dist/providers/groq.d.ts",
+      "default": "./dist/providers/groq.js"
     },
     "./device": {
       "types": "./dist/device/index.d.ts",

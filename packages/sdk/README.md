@@ -27,6 +27,32 @@ console.log(text, speech.durationMs);
 
 `mock()` needs no keys or models, so it is a good way to build the rest of an app first.
 
+## Plug and play
+
+Put a key in `.env.local`, then check it and talk:
+
+```bash
+npx voiceai-sdk doctor   # which keys and models are ready; --live tries each one
+npx voiceai-sdk talk     # a page to talk to, on http://localhost:4010
+```
+
+In code, `auto()` picks the providers from the keys you have and the session's language, and `agent()` holds the whole agent:
+
+```ts
+import { agent, auto, createSession } from "voiceai-sdk";
+
+await using session = await createSession(auto(), { language: "hi" });
+session.connect(transport);
+await session.converse(agent({
+  model: "groq/openai/gpt-oss-20b",
+  instructions: "You take orders for a pizza place called Roma.",
+  greeting: "नमस्ते, रोमा पिज़्ज़ा।",
+}));
+console.log(session.placement); // what it picked, and why it skipped the rest
+```
+
+`auto({ prefer: "private" })` only uses models on this machine. The order is fixed, not a ranking by speed or price. `agent({ model })` also takes your own function, so any framework that streams text works.
+
 ## Choosing where each stage runs
 
 Pass one provider for everything, or a pipeline with a provider or fallback list per stage. The first available candidate is used; if it fails during a call, the session moves to the next one.
@@ -145,6 +171,11 @@ const session = await createSession(sarvam(), { language: "hi" });
 | | Understands | Speaks |
 | --- | --- | --- |
 | Deepgram | Depends on the model | English, Spanish, German, French, Italian, Dutch, Japanese |
+| ElevenLabs | More than 90 languages | More than 90 languages |
+| Cartesia | 44 languages | 44 languages |
+| AssemblyAI | 32 languages | 25 languages |
+| OpenAI | Many | – |
+| Groq | Many | English, Arabic |
 | Sarvam | 22 Indian languages and English | Hindi, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, Telugu, English |
 | Whisper | Many | – |
 | Moonshine | English | – |
@@ -175,8 +206,11 @@ await conformance(myStt(), { audio: "./fixtures" }); // throws a readable report
 
 | Import | Contents |
 | --- | --- |
-| `voiceai-sdk` | `createSession`, `Session`, `VoiceError`, `memoryTransport`, `energyVad`, types |
+| `voiceai-sdk` | `createSession`, `auto`, `agent`, `chatModel`, `Session`, `VoiceError`, `memoryTransport`, `energyVad`, types |
 | `voiceai-sdk/deepgram` | `deepgram()`, `deepgramToken()` |
+| `voiceai-sdk/elevenlabs`, `/cartesia`, `/assemblyai` | `elevenlabs()`, `cartesia()`, `assemblyai()`: speech-to-text and text-to-speech |
+| `voiceai-sdk/openai` | `openai()`: speech-to-text only |
+| `voiceai-sdk/groq` | `groq()`: Whisper, and speech in English and Arabic |
 | `voiceai-sdk/sarvam` | `sarvam()` for Hindi and other Indian languages |
 | `voiceai-sdk/device` | `device.silero`, `whisper`, `moonshine`, `kokoro`, `energy`, `probe` |
 | `voiceai-sdk/twilio` | `twilioMediaStream()` |
@@ -188,7 +222,7 @@ await conformance(myStt(), { audio: "./fixtures" }); // throws a readable report
 
 ## Status
 
-126 automated tests pass on Node and Bun. On 2026-12-23 the SDK was also run against real services and models, on one laptop (Ryzen 7 250 under WSL, slow internet connection), with recordings of human speech.
+182 automated tests pass on Node. On Bun, 179 pass and 3 are skipped, because the talk page's server needs Node. On 2026-12-23 the SDK was also run against real services and models, on one laptop (Ryzen 7 250 under WSL, slow internet connection), with recordings of human speech.
 
 | Speech-to-text, 73 LibriSpeech clips | Word errors |
 | --- | --- |
@@ -205,7 +239,9 @@ All 73 clips are the same speaker reading aloud, so expect different numbers on 
 
 On 2026-12-25 we added Sarvam and ran it against the real service. In all 11 languages it speaks, a generated sentence came back word for word apart from spelling variants. In a spoken Hindi conversation with a language model answering, replies started about 1.4 s after the caller stopped, including the 0.7 s of silence, and an interruption took 0.2 s. The callers were generated voices, so this says little about accents, noise or mixed Hindi and English. Deepgram's default voices for English, Spanish, German, French, Italian, Dutch and Japanese passed the same check.
 
-Every built-in provider passes the conformance suite against the real service or model.
+The same day we added ElevenLabs, Cartesia, AssemblyAI, OpenAI and Groq, and ran short generated clips in English and Hindi through the real services. ElevenLabs, Cartesia and AssemblyAI worked in both directions, and Groq transcribed. When a provider was made to fail in the middle of a live stream, the next one picked up without losing a word, in all three pairs we tried. Not proven: OpenAI (our account has no credits), Groq speech (its terms are not accepted) and the default ElevenLabs voice (it needs a paid plan, so we used another).
+
+Deepgram, Sarvam, Cartesia, AssemblyAI and the on-device models pass the conformance suite against the real service or model. ElevenLabs passes all but listing voices, which our key may not do.
 
 Each column is one or two short conversations. Reply times include the 0.7 s of silence that ends a turn, and exclude any LLM. Silero kept 67 of the 73 clips as a single turn and missed none (65 with added noise); the built-in level detector managed 64, and 52 with noise.
 
@@ -216,9 +252,11 @@ Known limits:
 
 `npm run talk` in the repository root opens a page for talking to it. We tested that page in Chrome with recordings in place of a microphone: Deepgram replies started after 2.5 to 3.1 s with a language model answering, and offline ones after 6 to 11 s, because the browser and the models share one processor.
 
-Not yet tested: a real microphone or live caller, a real Twilio call, on-device models in a browser, downloading models through `cacheDir` (the test models were fetched beforehand), Deepgram browser tokens, and Cloudflare Workers.
+The page now runs from the package itself, and offers every provider. We tested it again in Chrome with recordings: an English call with an interruption, a call where ElevenLabs refused and Kokoro took over, and a Hindi call with Sarvam listening and Cartesia speaking. `auto()` and `agent()` also held short conversations in English and Hindi with a Groq model, including tools and a refused key.
 
-Not built yet: an OpenAI Realtime adapter, semantic turn detection, OpenTelemetry export, more cloud providers, LiveKit and React Native.
+Not yet tested: `agent()` with OpenAI or OpenRouter models, a real microphone or live caller, a real Twilio call, on-device models in a browser, downloading models through `cacheDir` (the test models were fetched beforehand), Deepgram browser tokens, and Cloudflare Workers.
+
+Not built yet: packages for the AI SDK, Mastra and OpenAI Agents, an OpenAI Realtime adapter, semantic turn detection, OpenTelemetry export, Google Cloud, Azure, AWS and OpenRouter providers, LiveKit and React Native.
 
 ## Development
 

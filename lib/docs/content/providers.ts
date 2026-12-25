@@ -1,4 +1,5 @@
 import { type DocPage, h2, note, p, sh, table, ts, ul, warn } from "../blocks";
+import { PROVIDER_HEAD, PROVIDER_ROWS } from "../provider-table";
 
 const section = "Providers";
 
@@ -8,38 +9,59 @@ const compare: DocPage = {
   description: "The providers that ship with the SDK, what each stage they cover, and what each one can do.",
   section,
   blocks: [
-    p("A provider does the work of one or more stages: detecting speech, transcribing it, or speaking. Every provider here passes the same [conformance suite](/docs/providers/custom)."),
+    p("A provider does the work of one or more stages: detecting speech, transcribing it, or speaking. Every provider here is tested with the same [conformance suite](/docs/providers/custom)."),
     h2("What ships today"),
+    table(PROVIDER_HEAD, PROVIDER_ROWS),
+    p("This table is generated from the adapters. \"Live text\" means partial transcripts while the caller talks, and \"Voices\" that you can choose one. \"At pauses\" means that the provider only takes finished clips, so the session cuts the audio when the caller pauses and you get final transcripts without partial ones."),
+    p("[Silero](/docs/providers/silero) detects speech, and [`mock()`](/docs/providers/mock) stands in for all of them in tests."),
+    h2("Swap one for another"),
+    p("Only the import and the name change. Every cloud provider reads its key from its own environment variable:"),
+    ts(`
+      import { createSession } from "voiceai-sdk";
+      import { cartesia } from "voiceai-sdk/cartesia";
+      import { elevenlabs } from "voiceai-sdk/elevenlabs";
+
+      // Tried in order. If ElevenLabs fails in the middle of a stream, Cartesia hears what was not transcribed yet.
+      await using session = await createSession({
+        stt: [elevenlabs(), cartesia()],
+        tts: [cartesia(), elevenlabs()],
+      });
+    `),
+    h2("Languages"),
     table(
-      ["Provider", "Import", "Stages", "Runs"],
+      ["", "Understands", "Speaks"],
       [
-        ["@[deepgram] [Deepgram](/docs/providers/deepgram)", "`voiceai-sdk/deepgram`", "Speech-to-text, text-to-speech", "Cloud"],
-        ["@[sarvam] [Sarvam](/docs/providers/sarvam)", "`voiceai-sdk/sarvam`", "Speech-to-text, text-to-speech", "Cloud"],
-        ["@[moonshine] [Moonshine](/docs/providers/whisper)", "`voiceai-sdk/device`", "Speech-to-text", "Server or browser"],
-        ["@[whisper] [Whisper](/docs/providers/whisper)", "`voiceai-sdk/device`", "Speech-to-text", "Server or browser"],
-        ["@[kokoro] [Kokoro](/docs/providers/kokoro)", "`voiceai-sdk/device`", "Text-to-speech", "Server or browser"],
-        ["@[silero] [Silero](/docs/providers/silero)", "`voiceai-sdk/device`", "Speech detection", "Server or browser"],
-        ["[Mock](/docs/providers/mock)", "`voiceai-sdk/mock`", "Speech-to-text, text-to-speech", "In your process"],
+        ["Deepgram", "Depends on the model", "English, Spanish, German, French, Italian, Dutch, Japanese"],
+        ["ElevenLabs", "More than 90 languages", "More than 90 languages"],
+        ["Cartesia", "44 languages, 11 of them spoken in India", "44 languages, 11 of them spoken in India"],
+        ["AssemblyAI", "32 languages, including Hindi, Marathi and Urdu", "25 languages, including Hindi and Urdu"],
+        ["OpenAI", "Many", "–"],
+        ["Groq", "Many (Whisper)", "English, Arabic"],
+        ["Sarvam", "22 Indian languages, English", "10 Indian languages, English"],
+        ["Moonshine", "English", "–"],
+        ["Whisper", "Many. Set `language`", "–"],
+        ["Kokoro", "–", "English"],
       ],
     ),
-    h2("Capabilities"),
+    p("The counts for cloud services are what they publish. We tried English and Hindi with ElevenLabs, Cartesia, AssemblyAI and Groq; [Benchmarks](/docs/reference/benchmarks) says how."),
+    h2("Differences to know"),
     table(
-      ["", "Deepgram", "Sarvam", "Moonshine", "Whisper", "Kokoro"],
+      ["", "Speed of speech", "Speaker labels", "Works from a browser"],
       [
-        ["Partial transcripts (`streamingStt`)", "Yes", "Yes", "No", "No", "–"],
-        ["Word timings (`wordTimings`)", "Yes", "Yes", "No", "No", "–"],
-        ["Speaker labels (`diarization`)", "With `diarize: true`", "No", "No", "No", "–"],
-        ["Audio while generating (`streamingTts`)", "Yes", "Yes", "–", "–", "Per sentence"],
-        ["Choose a voice (`voices`)", "Yes", "Yes", "–", "–", "Yes"],
-        ["Change speed", "No", "0.5 to 2", "–", "–", "Yes"],
-        ["Understands", "Depends on the model", "22 Indian languages, English", "English", "Many. Set `language`", "–"],
-        ["Speaks", "English, Spanish, German, French, Italian, Dutch, Japanese", "10 Indian languages, English", "–", "–", "English"],
-        ["Needs a key", "Yes", "Yes", "No", "No", "No"],
+        ["Deepgram", "Fixed", "With `diarize: true`", "With `accessToken`"],
+        ["ElevenLabs", "0.7 to 1.2", "No", "No"],
+        ["Cartesia", "0.6 to 1.5", "No", "No"],
+        ["AssemblyAI", "Fixed", "No", "No"],
+        ["OpenAI", "–", "No", "No"],
+        ["Groq", "Fixed", "No", "No"],
+        ["Sarvam", "0.5 to 2", "No", "No"],
+        ["Kokoro", "Adjustable", "–", "Yes"],
       ],
     ),
-    p("Read the same flags at run time from `session.capabilities`. They describe the providers the session is using now, so they can change after a fallback."),
+    p("Where it says no, run the session on your server and connect the page [over a WebSocket](/docs/integrations/websocket). Your key stays on the server that way."),
+    p("Read the flags for the providers in use from `session.capabilities`. They can change after a fallback."),
     h2("Not available yet"),
-    p("There is no adapter for OpenAI, ElevenLabs, Cartesia, AssemblyAI, Google Cloud, Azure, AWS or any other service. [What is not built yet](/docs/reference/roadmap) tracks this. To use one now, [write a provider](/docs/providers/custom); it is a few functions."),
+    p("There is no adapter for Google Cloud, Azure, AWS or OpenRouter. [What is not built yet](/docs/reference/roadmap) tracks this. To use one now, [write a provider](/docs/providers/custom); it is a few functions."),
   ],
 };
 
@@ -124,6 +146,216 @@ const deepgram: DocPage = {
       "Without a key, or when the browser is offline, the provider reports itself unavailable and a fallback list moves on.",
       "On a stalled connection, a fallback list moves on after `timeoutMs`. For live calls, 4000 or so keeps the silence short.",
       "A request dropped by the network is retried once. A rejected key is reported as `auth`, also on streams.",
+    ),
+  ],
+};
+
+const elevenlabs: DocPage = {
+  slug: "providers/elevenlabs",
+  title: "ElevenLabs",
+  description: "Cloud speech-to-text and text-to-speech in more than 90 languages.",
+  section,
+  blocks: [
+    p("`elevenlabs()` covers both directions with one key. Transcripts stream in while the caller talks, and speech streams out while it is generated."),
+    h2("Set it up"),
+    p("Set `ELEVENLABS_API_KEY` on your server. There is nothing else to install."),
+    ts(`
+      import { createSession } from "voiceai-sdk";
+      import { elevenlabs } from "voiceai-sdk/elevenlabs";
+
+      await using session = await createSession(elevenlabs(), { language: "en" });
+
+      const { audio } = await session.speak("Your table is booked for seven.", { format: "wav" });
+      console.log((await session.transcribe(audio)).text);
+    `),
+    h2("Options"),
+    table(
+      ["Option", "Default", "What it does"],
+      [
+        ["`apiKey`", "`ELEVENLABS_API_KEY`", "Your key. Server only."],
+        ["`model`", "`scribe_v3`", "Speech-to-text model for finished clips."],
+        ["`liveModel`", "`scribe_v3_live`", "Speech-to-text model for `listen` and conversations."],
+        ["`voiceModel`", "`eleven_v4_turbo`", "Text-to-speech model."],
+        ["`voice`", "Talia", "Voice id when neither the session nor `speak` sets one."],
+        ["`keyterms`", "–", "Up to 100 names or terms to listen for. ElevenLabs charges 20% more for these transcripts."],
+        ["`endpointingMs`", "`300`", "Silence after which `listen` ends an utterance, from 192 to 3000."],
+        ["`baseUrl`", "`https://api.elevenlabs.io`", "For a regional endpoint or a proxy."],
+        ["`timeoutMs`", "`10000`", "How long ElevenLabs may go without answering before the call fails with `timeout`. `transcribe` gets the length of its audio on top."],
+      ],
+    ),
+    h2("Good to know"),
+    ul(
+      "**The default voice needs a paid ElevenLabs plan.** On a free plan, `speak` fails with status 402 until you set a `voice` that your account may use.",
+      "**Check older voice ids.** ElevenLabs removes its \"default\" voices, such as Sarah and George, on 31 December 2026. It publishes a replacement for each.",
+      "`speed` works from 0.7 to 1.2. Other values are refused with `unsupported`.",
+      "`listVoices` needs a key with the `voices_read` permission.",
+      "**Keep it on your server.** The adapter only takes your real key, so a page should connect to your server [over a WebSocket](/docs/integrations/websocket).",
+    ),
+  ],
+};
+
+const cartesia: DocPage = {
+  slug: "providers/cartesia",
+  title: "Cartesia",
+  description: "Cloud speech-to-text and text-to-speech in 44 languages, with a voice picked for each.",
+  section,
+  blocks: [
+    p("`cartesia()` covers both directions with one key. Transcripts stream in while the caller talks, and speech streams out while it is generated."),
+    h2("Set it up"),
+    p("Set `CARTESIA_API_KEY` on your server. There is nothing else to install."),
+    ts(`
+      import { createSession } from "voiceai-sdk";
+      import { cartesia } from "voiceai-sdk/cartesia";
+
+      await using session = await createSession(cartesia(), { language: "hi" });
+
+      const { audio } = await session.speak("आपकी टेबल सात बजे के लिए बुक है।", { format: "wav" });
+      console.log((await session.transcribe(audio)).text);
+    `),
+    h2("Options"),
+    table(
+      ["Option", "Default", "What it does"],
+      [
+        ["`apiKey`", "`CARTESIA_API_KEY`", "Your key. Server only."],
+        ["`model`", "`ink-whisper`", "Speech-to-text model for finished clips."],
+        ["`liveModel`", "Follows `language`", "Speech-to-text model for `listen` and conversations. See below."],
+        ["`voiceModel`", "`sonic-3.6`", "Text-to-speech model."],
+        ["`voice`", "Follows `language`", "Voice id for every language."],
+        ["`keyterms`", "–", "Names or terms to listen for in `listen`."],
+        ["`baseUrl`", "`https://api.cartesia.ai`", "For a proxy."],
+        ["`timeoutMs`", "`10000`", "How long Cartesia may go without answering before the call fails with `timeout`. `transcribe` gets the length of its audio on top."],
+      ],
+    ),
+    h2("Good to know"),
+    ul(
+      "**Live transcripts use one of two models.** `ink-2` hears English, French, Hindi, Japanese and Spanish, and is used when no language is set. Other languages use `ink-preview`, which Cartesia may change without notice.",
+      "`ink-2` gives no word times. The times of its transcripts are when they arrived.",
+      "It speaks Croatian but cannot transcribe it live, and hears Cantonese but cannot speak it.",
+      "In Bulgarian, Norwegian, Kannada, Malayalam and Marathi, the default voice is an English one, because Cartesia has none made for them.",
+      "`speed` works from 0.6 to 1.5. Other values are refused with `unsupported`.",
+      "Cartesia decides when an utterance ends, so there is no `endpointingMs`.",
+      "**Keep it on your server.** The adapter only takes your real key, so a page should connect to your server [over a WebSocket](/docs/integrations/websocket).",
+    ),
+  ],
+};
+
+const assemblyai: DocPage = {
+  slug: "providers/assemblyai",
+  title: "AssemblyAI",
+  description: "Cloud speech-to-text in 32 languages and text-to-speech in 25.",
+  section,
+  blocks: [
+    p("`assemblyai()` covers both directions with one key. Transcripts stream in while the caller talks, and speech streams out while it is generated."),
+    h2("Set it up"),
+    p("Set `ASSEMBLYAI_API_KEY` on your server. There is nothing else to install."),
+    ts(`
+      import { createSession } from "voiceai-sdk";
+      import { assemblyai } from "voiceai-sdk/assemblyai";
+
+      await using session = await createSession(assemblyai(), { language: "en" });
+
+      const { audio } = await session.speak("Your table is booked for seven.", { format: "wav" });
+      console.log((await session.transcribe(audio)).text);
+    `),
+    h2("Options"),
+    table(
+      ["Option", "Default", "What it does"],
+      [
+        ["`apiKey`", "`ASSEMBLYAI_API_KEY`", "Your key. Server only."],
+        ["`model`", "`universal-3-6-pro`", "Speech-to-text model for finished clips."],
+        ["`liveModel`", "`assemblyai-stt-3-7-realtime-agent`", "Speech-to-text model for `listen` and conversations."],
+        ["`voice`", "Follows `language`", "Voice id when neither the session nor `speak` sets one."],
+        ["`keyterms`", "–", "Up to 100 names or terms to listen for."],
+        ["`endpointingMs`", "AssemblyAI's own", "Silence after which `listen` always ends an utterance. It ends finished sentences sooner."],
+        ["`region`", "–", "`us` or `eu`, to choose where audio is processed."],
+        ["`timeoutMs`", "`10000`", "How long AssemblyAI may go without answering before the call fails with `timeout`. `transcribe` gets the length of its audio on top."],
+      ],
+    ),
+    h2("Good to know"),
+    ul(
+      "Clips must be between 80 ms and 20 minutes long.",
+      "Estonian, Galician, Marathi, Norwegian Nynorsk, Persian, Xhosa and Zulu can be transcribed but not spoken.",
+      "`speed` is refused with `unsupported`, and `listVoices` is not available.",
+      "**Keep it on your server.** The adapter only takes your real key, so a page should connect to your server [over a WebSocket](/docs/integrations/websocket).",
+    ),
+  ],
+};
+
+const openai: DocPage = {
+  slug: "providers/openai",
+  title: "OpenAI",
+  description: "Cloud speech-to-text for finished clips and live audio.",
+  section,
+  blocks: [
+    p("`openai()` listens. Pair it with another provider that speaks."),
+    h2("Set it up"),
+    p("Set `OPENAI_API_KEY` on your server. There is nothing else to install."),
+    ts(`
+      import { createSession } from "voiceai-sdk";
+      import { cartesia } from "voiceai-sdk/cartesia";
+      import { openai } from "voiceai-sdk/openai";
+
+      await using session = await createSession({ stt: openai(), tts: cartesia() }, { language: "en" });
+    `),
+    h2("Options"),
+    table(
+      ["Option", "Default", "What it does"],
+      [
+        ["`apiKey`", "`OPENAI_API_KEY`", "Your key. Server only."],
+        ["`model`", "`gpt-transcribe`", "Model for finished clips."],
+        ["`liveModel`", "`gpt-live-transcribe`", "Model for `listen` and conversations."],
+        ["`keyterms`", "–", "Names or terms to listen for."],
+        ["`endpointingMs`", "`500`", "Silence after which `listen` ends an utterance."],
+        ["`baseUrl`", "`https://api.openai.com`", "For a proxy."],
+        ["`timeoutMs`", "`10000`", "How long OpenAI may go without answering before the call fails with `timeout`. `transcribe` gets the length of its audio on top."],
+      ],
+    ),
+    h2("Good to know"),
+    ul(
+      "**Not proven yet.** Its tests run against a fake service. We reached the real one, but our account had no credits, so no real transcript has come back.",
+      "**It does not speak, on purpose.** OpenAI shuts down its text-to-speech models on 6 January 2027. The replacement is a conversational model, which may not say exactly what it is given.",
+      "There are no word times.",
+      "**Keep it on your server.** The adapter only takes your real key, so a page should connect to your server [over a WebSocket](/docs/integrations/websocket).",
+    ),
+  ],
+};
+
+const groq: DocPage = {
+  slug: "providers/groq",
+  title: "Groq",
+  description: "Cloud speech-to-text with Whisper, and text-to-speech in English and Arabic.",
+  section,
+  blocks: [
+    p("`groq()` runs Whisper in the cloud. It takes finished clips, so in a conversation each turn is transcribed when the caller pauses, without partial transcripts."),
+    h2("Set it up"),
+    p("Set `GROQ_API_KEY` on your server. There is nothing else to install."),
+    ts(`
+      import { readFile } from "node:fs/promises";
+      import { createSession } from "voiceai-sdk";
+      import { groq } from "voiceai-sdk/groq";
+
+      await using session = await createSession({ stt: groq() }, { language: "en" });
+      console.log((await session.transcribe(await readFile("call.wav"))).text);
+    `),
+    h2("Options"),
+    table(
+      ["Option", "Default", "What it does"],
+      [
+        ["`apiKey`", "`GROQ_API_KEY`", "Your key. Server only."],
+        ["`model`", "`whisper-large-v3-turbo`", "Speech-to-text model."],
+        ["`voiceModel`", "Follows `language`", "Text-to-speech model: Orpheus for English or Arabic."],
+        ["`voice`", "`hannah` or `noura`", "Voice when neither the session nor `speak` sets one."],
+        ["`prompt`", "–", "Words that help with names and unusual spellings."],
+        ["`baseUrl`", "`https://api.groq.com`", "For a proxy."],
+        ["`timeoutMs`", "`10000`", "How long Groq may go without answering before the call fails with `timeout`. `transcribe` gets the length of its audio on top."],
+      ],
+    ),
+    h2("Good to know"),
+    ul(
+      "**Accept the terms before it can speak.** Groq refuses its voices with status 400 until an admin of your account accepts the terms of the model in its console. We have not done that, so speech is only tested against a fake service.",
+      "Groq speaks at most 200 characters per request, so longer sentences are sent in parts.",
+      "`speed` is refused with `unsupported`, and `listVoices` is not available.",
+      "**Keep it on your server.** The adapter only takes your real key, so a page should connect to your server [over a WebSocket](/docs/integrations/websocket).",
     ),
   ],
 };
@@ -482,4 +714,4 @@ const custom: DocPage = {
   ],
 };
 
-export const providerPages: DocPage[] = [compare, deepgram, sarvam, whisper, kokoro, silero, mock, custom];
+export const providerPages: DocPage[] = [compare, deepgram, elevenlabs, cartesia, assemblyai, openai, groq, sarvam, whisper, kokoro, silero, mock, custom];

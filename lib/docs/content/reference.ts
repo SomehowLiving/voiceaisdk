@@ -9,7 +9,7 @@ const session: DocPage = {
   section,
   blocks: [
     h2("createSession"),
-    p("`createSession(input, options?)` resolves with a `Session`. `input` is one provider for everything, or `{ vad?, stt?, tts? }`, where each value is a provider or a list to fall back through."),
+    p("`createSession(input, options?)` resolves with a `Session`. `input` is one provider for everything, or `{ vad?, stt?, tts? }`, where each value is a provider or a list to fall back through, or [`auto()`](/docs/concepts/auto)."),
     table(
       ["Option", "Type", "Default"],
       [
@@ -78,6 +78,120 @@ const session: DocPage = {
         ["`memoryTransport(options?)`", "`{ transport, caller }`, for tests"],
       ],
     ),
+  ],
+};
+
+const agentPage: DocPage = {
+  slug: "reference/agent",
+  title: "Agent",
+  description: "Every option of agent(), the language models it works with, and tools.",
+  section,
+  blocks: [
+    p("`agent()` makes a handler for `session.converse`. It keeps the conversation, tells the model how to talk instead of write, and speaks up when the model fails."),
+    ts(`
+      import { agent, auto, createSession, type Transport } from "voiceai-sdk";
+
+      export async function run(transport: Transport) {
+        await using session = await createSession(auto(), { language: "en" });
+        session.connect(transport);
+        await session.converse(
+          agent({
+            model: "groq/openai/gpt-oss-20b",
+            instructions: "You take orders for a pizza place called Roma.",
+            greeting: "Hi, this is Roma. What can I get you?",
+            tools: {
+              price: {
+                description: "The price of a pizza, in rupees",
+                parameters: { type: "object", properties: { size: { enum: ["small", "large"] } }, required: ["size"] },
+                run: ({ size }) => ({ rupees: size === "large" ? 450 : 250 }),
+              },
+            },
+          }),
+        );
+      }
+    `),
+    h2("Options"),
+    table(
+      ["Option", "What it does", "Default"],
+      [
+        ["`model`", "The language model: a name, a `chatModel()` or your own function", "Required"],
+        ["`instructions`", "Who the agent is and what it should do", "None"],
+        ["`greeting`", "Said when the conversation starts. The caller can talk over it", "None"],
+        ["`tools`", "What the agent can do besides talking", "None"],
+        ["`timeoutMs`", "How long the model may go without writing anything, tools included", "`15000`"],
+        ["`apology`", 'Said when the model fails. `""` says nothing', "A sentence in English or Hindi, nothing in other languages"],
+      ],
+    ),
+    p("Your instructions are followed by a few of ours: keep it short, no lists or markdown, and speak the session's language."),
+    h2("Models"),
+    p("A name starts with the service, whose key is read from the environment:"),
+    table(
+      ["Name", "Key"],
+      [
+        ["`groq/<model>`", "`GROQ_API_KEY`"],
+        ["`openai/<model>`", "`OPENAI_API_KEY`"],
+        ["`openrouter/<model>`", "`OPENROUTER_API_KEY`"],
+      ],
+    ),
+    note(undefined, "We have only run this against Groq. The other two use the same API, but are untested."),
+    p("For any other service with an OpenAI-style chat API, such as Ollama on your own machine, use `chatModel`:"),
+    ts(`
+      import { agent, chatModel } from "voiceai-sdk";
+
+      const local = agent({ model: chatModel("llama3.2", { baseUrl: "http://localhost:11434/v1" }) });
+    `),
+    h2("Your own model or framework"),
+    p("Pass a function. It gets `{ instructions, messages, signal, session }` and returns text, or a stream of it. This one uses the AI SDK:"),
+    ts(`
+      import { streamText } from "ai";
+      import { agent } from "voiceai-sdk";
+
+      const mine = agent({
+        instructions: "You help callers of a bike shop.",
+        model: ({ instructions, messages, signal }) =>
+          streamText({ model: process.env.MODEL!, system: instructions, messages, abortSignal: signal }).textStream,
+      });
+    `),
+    p("Give such a model its tools directly. `agent({ tools })` is refused with a function, because nothing would call them."),
+    h2("Tools"),
+    ul(
+      "`run` gets the arguments the model wrote. They are not checked against `parameters`, so check what matters.",
+      "What it returns goes back to the model as JSON. If it throws, the model gets the message and can tell the caller.",
+      "`signal` aborts when the caller interrupts. A tool that has already changed something is not undone.",
+      "After five rounds of tools in one turn, the model has to answer.",
+    ),
+    h2("When the model fails"),
+    p("The caller hears the apology, the session emits `error`, and the conversation goes on with the next turn."),
+  ],
+};
+
+const commands: DocPage = {
+  slug: "reference/commands",
+  title: "Commands",
+  description: "Check your setup and talk to the SDK in your browser, without writing code.",
+  section,
+  blocks: [
+    p("Both commands come with the package. They read `.env.local` and `.env` in the current folder, and need Node 22 or later."),
+    h2("doctor"),
+    sh(`
+      npx voiceai-sdk doctor
+    `),
+    p("Lists which cloud providers have a key, which on-device models are installed, and what [`auto()`](/docs/concepts/auto) would use for English and Hindi. It exits with an error when nothing can hold a conversation."),
+    p("`doctor --live` also sends each provider that has a key one second of silence and a word to say. That finds keys that are wrong, out of credit or not allowed to do something. It uses a tiny amount of your credit."),
+    h2("talk"),
+    sh(`
+      npx voiceai-sdk talk
+    `),
+    p("Opens a page on http://localhost:4010 where you can talk to the SDK. Choose the language, who listens, who speaks and who answers. Under each reply it shows what you heard before you interrupted, and where the time went. `--port` changes the port."),
+    table(
+      ["Variable", "What it does"],
+      [
+        ["`GROQ_API_KEY`", "A language model answers. Without one, the page repeats what you say"],
+        ["`TALK_MODEL`", "Another [model](/docs/reference/agent#models), such as `openrouter/<model>`"],
+        ["`VOICE_MODELS_DIR`", "Where on-device models are kept"],
+      ],
+    ),
+    warn("For your own computer", "The page only accepts connections from this computer, and its keys stay in the command. It is for trying things out, not for putting online."),
   ],
 };
 
@@ -197,6 +311,7 @@ const benchmarks: DocPage = {
     ),
     p("One or two short conversations each, played to the SDK from recordings. The first row includes the 0.7 seconds of silence that ends a turn. No language model was involved, so yours will add to it."),
     p("We also tried the `npm run talk` page in Chrome on the same laptop, with a language model answering. Deepgram replies started after 2.5 to 3.1 seconds. Offline replies took 6 to 11, because the browser and the models share one processor."),
+    p("On December 25 we tried the newer cloud providers with one generated Hindi caller each, and a fixed reply instead of a language model. Counted from the end of the 0.7 seconds of silence, replies started after 0.6 seconds with Cartesia, 0.9 with ElevenLabs, 1.0 with Groq listening and Cartesia speaking, and 2.0 with AssemblyAI. An interruption took up to 0.6 seconds. That is one turn each, so it shows that they work, not which is faster."),
     h2("Speed on the CPU"),
     table(
       ["Model", "Work per second of audio"],
@@ -273,13 +388,13 @@ const roadmap: DocPage = {
     note(undefined, "Nothing here has a date. If a feature isn't described elsewhere in these docs, it doesn't exist."),
     h2("Not built"),
     ul(
-      "**More cloud providers.** There are two: Deepgram, and Sarvam for Indian languages. There is no adapter for OpenAI, ElevenLabs, Cartesia, AssemblyAI, Google Cloud, Azure or AWS.",
+      "**Google Cloud, Azure, AWS and OpenRouter.** There are seven cloud providers, and these are not among them yet.",
       "**On-device speech in languages other than English.** Whisper understands many, but Kokoro only speaks English here.",
       "**Speech-to-speech models**, where one model hears and answers directly.",
       "**Smarter turn detection.** Turns end after a fixed silence. Nothing looks at whether the sentence sounds finished.",
       "**LiveKit, WebRTC and React Native.**",
-      "**Agent framework packages.** Use `converse` with any framework that returns text.",
-      "**A command-line tool**, and export to tracing systems.",
+      "**Agent framework packages** for the AI SDK, Mastra and OpenAI Agents. For now, pass [a function](/docs/reference/agent#your-own-model-or-framework) that returns text.",
+      "**Export to tracing systems.**",
       "**Sessions shared between servers.**",
       "**An npm release.** [Install](/docs/getting-started/installation) shows how to build it.",
     ),
@@ -290,6 +405,9 @@ const roadmap: DocPage = {
       "A person at a real microphone. We tested the browser connection with recordings in its place.",
       "On-device models inside a browser.",
       "Deepgram access tokens for browsers.",
+      "OpenAI transcripts and Groq speech. Both services refused our account, for lack of credits and unaccepted terms.",
+      "The default ElevenLabs voice, which needs a paid plan. We tested with another one.",
+      "`agent()` with OpenAI and OpenRouter models. We ran it with Groq.",
       "Cloudflare Workers and Deno.",
     ),
     h2("Need something sooner?"),
@@ -306,7 +424,7 @@ const faq: DocPage = {
     h2("Can I use it in production?"),
     p("Not yet. It is a developer preview, and it has not carried a real phone call. [What is not built yet](/docs/reference/roadmap) lists the gaps."),
     h2("Do I need an account?"),
-    p("No. `mock()` needs nothing, and the on-device models need only a download. Deepgram and Sarvam need a key."),
+    p("No. `mock()` needs nothing, and the on-device models need only a download. Cloud providers need a key from the service you choose."),
     h2("Which language model does it use?"),
     p("None. Your handler gets text and returns text, so you can use any model, or no model at all."),
     h2("Can callers interrupt?"),
@@ -314,7 +432,7 @@ const faq: DocPage = {
     h2("Does it work without a network?"),
     p("Yes, with on-device models that are already downloaded. We tested a full conversation that way. See [Run without the cloud](/docs/guides/run-offline)."),
     h2("Which languages does it support?"),
-    p("That depends on the provider. For a whole conversation, Deepgram covers English, Spanish, German, French, Italian, Dutch and Japanese, and [Sarvam](/docs/providers/sarvam) covers Hindi, nine more Indian languages and English. Offline, only English works in both directions. More languages can be transcribed than spoken; [Compare providers](/docs/providers) has the list."),
+    p("That depends on the provider. For a whole conversation, ElevenLabs, Cartesia and AssemblyAI cover 25 languages or more each, and [Sarvam](/docs/providers/sarvam) covers Hindi, nine more Indian languages and English. Offline, only English works in both directions. More languages can be transcribed than spoken; [Compare providers](/docs/providers) has the list."),
     h2("How do I install it?"),
     p("From source, because it isn't on npm yet:"),
     sh(`
@@ -326,4 +444,4 @@ const faq: DocPage = {
   ],
 };
 
-export const referencePages: DocPage[] = [session, errors, capabilities, benchmarks, security, faq, roadmap];
+export const referencePages: DocPage[] = [session, agentPage, commands, errors, capabilities, benchmarks, security, faq, roadmap];

@@ -259,6 +259,28 @@ const mock = scene((ctx, t) => {
   ctx.globalAlpha = 1;
 });
 
+/* The other cloud voices: one rolling field of dots, in the colors and rhythm of each. */
+const field = (dark: string, dim: string, bright: string, fx: number, fy: number, speed: number) =>
+  scene((ctx, t) => {
+    band(ctx, [[0, "#070709"], [1, dark]], -60, 460);
+    for (let row = 0; row < 15; row++) {
+      for (let col = 0; col < 27; col++) {
+        const wave = Math.sin(col * fx + t * speed) + Math.sin(row * fy - t * speed * 0.7 + col * 0.12);
+        const level = clamp01((wave + 1.2) / 3.2) * Math.sin((Math.PI * (row + 0.5)) / 15);
+        const size = 2 + 9 * level;
+        ctx.globalAlpha = 0.2 + 0.8 * level;
+        ctx.fillStyle = level > 0.7 ? bright : dim;
+        ctx.fillRect(48 + col * 15 - size / 2, 30 + row * 16 - size / 2, size, size);
+      }
+    }
+    ctx.globalAlpha = 1;
+  });
+const elevenlabs = field("#1a1814", "#b9b0a0", "#ffffff", 0.9, 0.15, 2.2);
+const cartesia = field("#120d2a", "#7c67f0", "#e2dbff", 0.28, 0.42, 1.4);
+const assemblyai = field("#071a2c", "#2f86dd", "#d3ebff", 0.45, 0.8, 1.8);
+const openai = field("#15171a", "#7f858d", "#f1f3f5", 0.2, 0.7, 1);
+const groq = field("#260c06", "#e2472a", "#ffd9cc", 0.65, 0.3, 3);
+
 export type ProviderSlide = {
   id: string;
   name: string;
@@ -269,6 +291,11 @@ export type ProviderSlide = {
 
 export const PROVIDER_SLIDES: ProviderSlide[] = [
   { id: "deepgram", name: "Deepgram", line: "Cloud speech in both directions, with partial results as the caller talks.", href: "/docs/providers/deepgram", paint: deepgram },
+  { id: "elevenlabs", name: "ElevenLabs", line: "Listens and speaks in more than 90 languages.", href: "/docs/providers/elevenlabs", paint: elevenlabs },
+  { id: "cartesia", name: "Cartesia", line: "44 languages in both directions, with a voice picked for each.", href: "/docs/providers/cartesia", paint: cartesia },
+  { id: "assemblyai", name: "AssemblyAI", line: "Streaming transcripts and speech, processed in the US or the EU.", href: "/docs/providers/assemblyai", paint: assemblyai },
+  { id: "openai", name: "OpenAI", line: "Cloud speech-to-text, live or for recordings.", href: "/docs/providers/openai", paint: openai },
+  { id: "groq", name: "Groq", line: "Whisper in the cloud, one turn at a time.", href: "/docs/providers/groq", paint: groq },
   { id: "sarvam", name: "Sarvam", line: "Hindi, nine more Indian languages and English, heard and spoken in the cloud.", href: "/docs/providers/sarvam", paint: sarvam },
   { id: "moonshine", name: "Moonshine", line: "English speech-to-text on your own server. No account, no key.", href: "/docs/providers/whisper", paint: moonshine },
   { id: "whisper", name: "Whisper", line: "Speech-to-text in many languages, on your own machine.", href: "/docs/providers/whisper", paint: whisper },

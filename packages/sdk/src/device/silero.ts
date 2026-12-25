@@ -1,7 +1,7 @@
 import { VoiceError } from "../errors.ts";
 import { createProvider } from "../provider/index.ts";
 import type { Provider, VadModel } from "../types.ts";
-import { detectRuntime, importPeer, lazy, SerialQueue } from "./runtime.ts";
+import { detectRuntime, modelAvailable, importPeer, lazy, SerialQueue } from "./runtime.ts";
 
 /** The parts of onnxruntime-web / onnxruntime-node that the SDK uses. */
 export interface OrtModule {
@@ -76,10 +76,7 @@ export function silero(options: SileroOptions = {}): Provider {
   return createProvider({
     name: "silero",
     placement: server ? "server" : "device",
-    available() {
-      if (typeof WebAssembly !== "object" && !server) return "WebAssembly is not available";
-      return true;
-    },
+    available: () => modelAvailable(server, "onnxruntime-node", options.load),
     async vad(): Promise<VadModel> {
       const { ort, session: inference } = await session();
       let state = new Float32Array(2 * 1 * 128);

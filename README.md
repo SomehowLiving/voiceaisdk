@@ -18,7 +18,8 @@ This is a developer preview. The package is not on npm, and `voiceai-sdk` is a w
 ```bash
 npm install
 npm run dev           # the site, on http://localhost:3000
-npm run talk          # talk to the SDK, on http://localhost:4010 (needs Bun)
+npm run talk          # talk to the SDK, on http://localhost:4010 (needs Node 22+)
+npm run talk -- doctor --live   # try every key on the real services
 npm run test:sdk      # the SDK's tests
 npm run check:docs    # compile every docs sample against the SDK, and check links
 npm run lint

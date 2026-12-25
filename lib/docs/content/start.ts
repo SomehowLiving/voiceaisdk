@@ -48,6 +48,11 @@ const overview: DocPage = {
     h2("Providers"),
     cards(3, [
       { title: "Deepgram", text: "Cloud speech-to-text and text-to-speech, both streaming.", href: "/docs/providers/deepgram", mark: "deepgram" },
+      { title: "ElevenLabs", text: "Cloud speech in both directions, in more than 90 languages.", href: "/docs/providers/elevenlabs", mark: "elevenlabs" },
+      { title: "Cartesia", text: "Cloud speech in both directions, in 44 languages.", href: "/docs/providers/cartesia", mark: "cartesia" },
+      { title: "AssemblyAI", text: "Cloud speech in both directions, in the US or the EU.", href: "/docs/providers/assemblyai", mark: "assemblyai" },
+      { title: "OpenAI", text: "Cloud speech-to-text, live or for recordings.", href: "/docs/providers/openai", mark: "openai" },
+      { title: "Groq", text: "Whisper in the cloud, one turn at a time.", href: "/docs/providers/groq", mark: "groq" },
       { title: "Sarvam", text: "Cloud speech in both directions for Hindi and other Indian languages.", href: "/docs/providers/sarvam", mark: "sarvam" },
       { title: "Whisper and Moonshine", text: "Speech-to-text that runs on your own hardware.", href: "/docs/providers/whisper", mark: "whisper" },
       { title: "Kokoro", text: "Text-to-speech that runs on your own hardware.", href: "/docs/providers/kokoro", mark: "kokoro" },
@@ -91,7 +96,7 @@ const installation: DocPage = {
       "`npm install voiceai-sdk` will not give you this package. Until it is published, anything on npm under that name is someone else's.",
     ),
     h2("Packages for on-device models"),
-    p("Deepgram, Sarvam and the mock need nothing else. Models that run on your own hardware use optional packages, which the SDK loads only when you use them:"),
+    p("Cloud providers and the mock need nothing else. Models that run on your own hardware use optional packages, which the SDK loads only when you use them:"),
     table(
       ["You use", "Install on a server", "Install in a browser app"],
       [
@@ -109,12 +114,16 @@ const installation: DocPage = {
       "`kokoro-js` 1.2 needs Transformers.js 3, which uses `onnxruntime-node` 1.21.0. Installing the latest of each gives you three copies of a runtime of about 100 MB.",
     ),
     h2("Set your keys"),
-    p("`deepgram()` reads `DEEPGRAM_API_KEY` from the environment, or takes `apiKey`. `sarvam()` does the same with `SARVAM_API_KEY`. On-device models and the mock need no key."),
+    p("`deepgram()` reads `DEEPGRAM_API_KEY` from the environment, or takes `apiKey`. The other cloud providers do the same with a variable named after them, such as `ELEVENLABS_API_KEY`. On-device models and the mock need no key."),
     code("bash", `
       # .env
       DEEPGRAM_API_KEY=...
     `),
     warn(undefined, "Keep keys on the server. A browser bundle that contains a key gives it to every visitor. See [Security](/docs/reference/security)."),
+    p("Then check what is ready:"),
+    sh(`
+      npx voiceai-sdk doctor
+    `),
     h2("Run the examples"),
     p(
       'These docs use top-level `await` and `await using`. Set `"type": "module"` in package.json. Node runs `await using` natively from version 24; on Node 22, use `npx tsx`.',
@@ -193,14 +202,14 @@ const quickstart: DocPage = {
       // Later: await call.close();
     `),
     p("Each time you stop talking, the session answers. When the page closes the socket, `converse` resolves and the session closes."),
-    h2("Or try a finished one"),
-    p("The repository has a page you can talk to, with cloud or local speech and a language model if you have a key. It shows what was heard when you interrupt, and where the time goes. It needs [Bun](https://bun.sh)."),
+    h2("Or talk to it right now"),
+    p("Put a key in `.env.local`, then run one command and open http://localhost:4010. No code needed. See [Commands](/docs/reference/commands)."),
     sh(`
-      npm run talk
+      npx voiceai-sdk talk
     `),
     h2("Next steps"),
     ul(
-      "[Give your agent a voice](/docs/guides/give-your-agent-a-voice): put a language model in the middle.",
+      "[Give your agent a voice](/docs/guides/give-your-agent-a-voice): put a language model in the middle, and let the SDK pick the providers.",
       "[Placement and fallback](/docs/concepts/placement-and-fallback): what happens when a provider fails.",
       "[Test with mock()](/docs/guides/testing-with-mock): run conversations in CI.",
     ),
@@ -219,7 +228,7 @@ const choose: DocPage = {
     table(
       ["Place", "Good for", "Watch out for"],
       [
-        ["**Cloud** ([Deepgram](/docs/providers/deepgram), [Sarvam](/docs/providers/sarvam))", "The best accuracy in our tests, streaming in both directions, no load on your hardware", "Needs a key and a network. Audio leaves your systems."],
+        ["**Cloud** ([seven services](/docs/providers))", "The best accuracy in our tests, streaming in both directions, no load on your hardware", "Needs a key and a network. Audio leaves your systems."],
         ["**Your server** ([Whisper, Moonshine](/docs/providers/whisper), [Kokoro](/docs/providers/kokoro))", "Audio stays with you. No per-minute bill. Works offline.", "Needs CPU. Speech generation was slower than real time on our test laptop."],
         ["**The user's device** (the same models, in a browser)", "Audio never leaves the page", "First visit downloads the models. Not tested in a browser yet."],
       ],
@@ -232,7 +241,7 @@ const choose: DocPage = {
         ["A phone or voice agent", "`deepgram()` for both directions, with `device.silero()` for turn detection"],
         ["Something that must keep working offline", "`[deepgram(), device.moonshine()]`, so it falls back when the network goes"],
         ["Something that must not send audio out", "`device.moonshine()` and `device.kokoro()`"],
-        ["An agent that speaks Hindi or another Indian language", "[`sarvam()`](/docs/providers/sarvam) with `language` set"],
+        ["An agent that speaks Hindi or another Indian language", "[`sarvam()`](/docs/providers/sarvam) or [`cartesia()`](/docs/providers/cartesia) with `language` set"],
         ["Transcripts in languages other than English", "`deepgram()`, or `device.whisper()` with `language` set"],
         ["Tests and CI", "`mock()`"],
       ],

@@ -8,6 +8,27 @@ const agentVoice: DocPage = {
   description: "Put a language model inside a spoken conversation, with replies that start before the model has finished writing.",
   section,
   blocks: [
+    h2("The short way"),
+    p("[`agent()`](/docs/reference/agent) holds the whole agent in one place, and [`auto()`](/docs/concepts/auto) picks the speech providers from the keys you have:"),
+    ts(`
+      import { WebSocketServer } from "ws";
+      import { agent, auto, createSession } from "voiceai-sdk";
+      import { webSocketAudio } from "voiceai-sdk/ws";
+
+      const shop = agent({
+        model: "groq/openai/gpt-oss-20b",
+        instructions: "You help callers of a bike shop.",
+        greeting: "Hello, what can I do for you?",
+      });
+
+      new WebSocketServer({ port: 8080 }).on("connection", async (socket) => {
+        await using session = await createSession(auto(), { language: "en" });
+        session.connect(webSocketAudio(socket));
+        await session.converse(shop);
+      });
+    `),
+    p("The rest of this page does the same by hand, for when you already have an agent."),
+    h2("Bring your own agent"),
     p("`session.converse` calls your function with what the caller said and speaks what you return. If your agent already takes text and returns text, that is all the wiring there is."),
     h2("Stream the model's reply"),
     p("Return an async iterable of text instead of a string. The session speaks each sentence as soon as it is complete, so the caller doesn't wait for the whole answer. This example uses the AI SDK, but any stream of strings works."),

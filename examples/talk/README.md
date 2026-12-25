@@ -1,44 +1,36 @@
 # Talk to the SDK
 
-A page for having a spoken conversation with the SDK in your browser. It runs only on your computer.
-
-## Start it
-
-You need [Bun](https://bun.sh). From the root of the repository:
+A small project with the SDK and the packages for on-device models. `npm run talk` in the root of the repository builds
+the SDK, installs it here and runs its `talk` command, which opens a page you can talk to. It runs only on your computer.
 
 ```bash
 npm install
-npm run talk
+npm run talk                      # then open http://localhost:4010
+npm run talk -- doctor --live     # or try every key on the real services
 ```
 
-Then open http://localhost:4010.
+You need Node 22 or later. The first run installs about 160 MB of packages, and the first call downloads about 160 MB of
+models in the background.
 
-## Choose what runs
+## Settings
 
-Put keys in `packages/sdk/.env.local`, which git ignores.
+Put them in `packages/sdk/.env.local`, which git ignores.
 
 | Setting | What it turns on |
 | --- | --- |
-| `DEEPGRAM_API_KEY` | English speech in the cloud |
-| `SARVAM_API_KEY` | Hindi, listening and speaking |
-| `GROQ_API_KEY` | Answers from a language model. Without it, the page repeats what you say |
-| `TALK_API_URL`, `TALK_API_KEY`, `TALK_MODEL` | Another service with an OpenAI-style chat API |
-| `VOICE_MODELS_DIR` | Where the models for "This computer" are kept. Default `examples/talk/models` |
+| `DEEPGRAM_API_KEY`, `CARTESIA_API_KEY`, `ELEVENLABS_API_KEY`, `ASSEMBLYAI_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`, `SARVAM_API_KEY` | That provider, for the languages it knows |
+| `GROQ_API_KEY` | Also answers from a language model. Without one, the page repeats what you say |
+| `TALK_MODEL` | Another language model, such as `openrouter/<model>` |
+| `VOICE_MODELS_DIR` | Where on-device models are kept |
 
-"This computer" needs about 160 MB of packages, which `npm run talk` installs the first time, and downloads about
-160 MB of models on the first call. With it, your voice stays on this computer. If you also pick the language
-model, the text of what you said goes to that service.
+## When something fails
 
-## When the internet fails
-
-If a cloud service sends nothing for 4 seconds, something on this computer takes over until the call ends: Moonshine
-listens, Kokoro speaks, and the page repeats what you say when it can't reach the language model. The page says so, and
-the terminal shows the reason. This needs the models for "This computer", which start loading with your first call.
-
-Hindi calls have no such backup, because nothing on this computer speaks Hindi yet.
+If a cloud service sends nothing for 4 seconds, or refuses, the next one takes over until the call ends. With "Automatic"
+that is the next provider with a key, then this computer. If you picked a provider, it goes straight to this computer. The
+page says so, and the terminal shows the reason. Hindi can be heard on this computer, but not spoken.
 
 ## What to try
 
 - Interrupt a reply halfway. The page crosses out what you didn't hear, and the agent only remembers the rest.
 - Pause in the middle of a sentence, and see whether it waits for you.
-- Compare the timing under each reply between the cloud and this computer.
+- Compare the timing under each reply between providers.

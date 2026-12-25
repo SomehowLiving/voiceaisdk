@@ -1,6 +1,6 @@
-// Builds the SDK, copies it into examples/talk with the packages it needs, and starts the page.
+// Builds the SDK, installs it in examples/talk with the packages for on-device models, and runs its `talk` command there.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -11,11 +11,6 @@ const env = `${root}packages/sdk/.env.local`;
 const url = `http://localhost:${process.env.PORT ?? 4010}`;
 if (await fetch(`${url}/setup`, { signal: AbortSignal.timeout(2000) }).then((r) => r.ok, () => false)) {
   console.error(`The page is already running at ${url}. To restart it, press Ctrl+C where it runs, then run this again.`);
-  process.exit(1);
-}
-
-if (spawnSync("bun", ["--version"]).error) {
-  console.error("This page needs Bun. Install it from https://bun.sh, then run this again.");
   process.exit(1);
 }
 
@@ -30,6 +25,8 @@ rmSync(`${example}/node_modules/voiceai-sdk`, { recursive: true, force: true });
 console.log("Installing what the page needs");
 run(["install", "--prefer-offline", "--no-audit", "--no-fund", "--loglevel=error"], example);
 
-const server = spawn("bun", [...(existsSync(env) ? [`--env-file=${env}`] : []), "server.ts"], { cwd: example, stdio: "inherit" });
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => server.kill(signal));
-server.on("exit", (code) => process.exit(code ?? 0));
+const command = `${example}/node_modules/voiceai-sdk/dist/cli/index.js`;
+const args = process.argv.length > 2 ? process.argv.slice(2) : ["talk"];
+const child = spawn(process.execPath, [`--env-file-if-exists=${env}`, command, ...args], { cwd: example, stdio: "inherit" });
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
+child.on("exit", (code) => process.exit(code ?? 0));
