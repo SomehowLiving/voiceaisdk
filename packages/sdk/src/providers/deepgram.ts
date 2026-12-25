@@ -16,7 +16,7 @@ export interface DeepgramOptions {
   accessToken?: () => string | Promise<string>;
   /** Speech-to-text model. Default `"nova-3"`. */
   model?: string;
-  /** Text-to-speech voice model. Default `"aura-2-thalia-en"`. */
+  /** Text-to-speech voice model for every language. By default the session's `language` picks one. */
   voice?: string;
   /** Silence in ms after which Deepgram ends an utterance in `listen`. Default 300. */
   endpointingMs?: number;
@@ -36,6 +36,16 @@ export interface DeepgramOptions {
 
 const NAME = "deepgram";
 const TTS_RATES = [16000, 24000, 8000, 48000, 32000];
+/** The languages Deepgram speaks, each with a voice made for it. */
+const VOICES: Record<string, string> = {
+  en: "aura-2-thalia-en",
+  es: "aura-2-celeste-es",
+  de: "aura-2-viktoria-de",
+  fr: "aura-2-agathe-fr",
+  it: "aura-2-livia-it",
+  ja: "aura-2-izanami-ja",
+  nl: "aura-2-rhea-nl",
+};
 
 /** Deepgram speech-to-text (REST and streaming) and Aura text-to-speech, over Deepgram's own HTTP and WebSocket APIs. */
 export function deepgram(options: DeepgramOptions = {}): Provider {
@@ -241,24 +251,22 @@ export function deepgram(options: DeepgramOptions = {}): Provider {
       };
       ctx.signal.addEventListener("abort", abort, { once: true });
 
+      let keepAlive: ReturnType<typeof setInterval> | undefined;
       const sender = (async () => {
         await opening;
+        if (finished) return;
         let lastSend = Date.now();
-        const keepAlive = setInterval(() => {
+        keepAlive = setInterval(() => {
           if (Date.now() - lastSend > 4000 && !finished) socket.send(JSON.stringify({ type: "KeepAlive" }));
         }, 2000);
-        try {
-          for await (const chunk of audio) {
-            if (finished || ctx.signal.aborted) break;
-            socket.send(pcmToBytes(chunk));
-            lastSend = Date.now();
-          }
-          if (!finished) {
-            socket.send(JSON.stringify({ type: "CloseStream" }));
-            awaitLastWords();
-          }
-        } finally {
-          clearInterval(keepAlive);
+        for await (const chunk of audio) {
+          if (finished || ctx.signal.aborted) break;
+          socket.send(pcmToBytes(chunk));
+          lastSend = Date.now();
+        }
+        if (!finished) {
+          socket.send(JSON.stringify({ type: "CloseStream" }));
+          awaitLastWords();
         }
       })();
       sender.catch((error) => events.end(error));
@@ -268,6 +276,8 @@ export function deepgram(options: DeepgramOptions = {}): Provider {
         yield* events;
       } finally {
         clearTimeout(lastWords);
+        // Here and not in the sender, which may still be waiting for a microphone that stays open.
+        clearInterval(keepAlive);
         ctx.signal.removeEventListener("abort", abort);
         if (!finished) abort();
       }
@@ -277,9 +287,13 @@ export function deepgram(options: DeepgramOptions = {}): Provider {
       if (ctx.speed !== undefined && ctx.speed !== 1) {
         throw new VoiceError("unsupported", { provider: NAME, message: "The speed option is not supported by this adapter" });
       }
+      // `multi` transcribes a mix of languages, so it says nothing about the reply.
+      const language = !ctx.language || ctx.language === "multi" ? "en" : ctx.language.toLowerCase().split("-")[0];
+      const model = ctx.voice ?? options.voice ?? VOICES[language];
+      if (!model) throw new VoiceError("unsupported", { provider: NAME, message: `Deepgram has no voice for "${ctx.language}"` });
       const { header } = await credentials();
       const params = new URLSearchParams({
-        model: ctx.voice ?? options.voice ?? "aura-2-thalia-en",
+        model,
         encoding: "linear16",
         sample_rate: String(ctx.sampleRate),
         container: "none",

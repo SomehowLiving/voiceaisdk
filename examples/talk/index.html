@@ -15,6 +15,11 @@
       </header>
 
       <form id="setup">
+        <fieldset class="wide">
+          <legend>Language</legend>
+          <label><input type="radio" name="language" value="en" checked /><span><b>English</b><small>In the cloud or on this computer</small></span></label>
+          <label><input type="radio" name="language" value="hi" /><span><b lang="hi">हिन्दी</b><small id="hindi-note">Hindi, in the cloud</small></span></label>
+        </fieldset>
         <fieldset>
           <legend>Where speech runs</legend>
           <label><input type="radio" name="where" value="cloud" /><span><b>Cloud</b><small id="cloud-note">Deepgram listens and speaks</small></span></label>

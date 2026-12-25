@@ -1,5 +1,7 @@
 import type { StageName, StagePlacement, TurnMetrics } from "voiceai-sdk";
 
+export type Language = "en" | "hi";
+
 /** What the server tells the page, next to the audio on the same socket. */
 export type ServerMessage =
   | { type: "ready"; stages: Partial<Record<StageName, StagePlacement>>; silenceMs: number }
@@ -18,6 +20,7 @@ export type ServerMessage =
 export interface Setup {
   /** `true`, or why it can't be used. */
   cloud: true | string;
+  cloudHindi: true | string;
   local: true | string;
   /** The language model that answers, if there is one. */
   model: string | undefined;

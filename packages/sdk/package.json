@@ -34,6 +34,10 @@
       "types": "./dist/providers/deepgram.d.ts",
       "default": "./dist/providers/deepgram.js"
     },
+    "./sarvam": {
+      "types": "./dist/providers/sarvam.d.ts",
+      "default": "./dist/providers/sarvam.js"
+    },
     "./device": {
       "types": "./dist/device/index.d.ts",
       "default": "./dist/device/index.js"

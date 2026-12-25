@@ -8,6 +8,10 @@ const MARKS: Record<string, { color: string; body: React.ReactNode }> = {
     color: "#13ef93",
     body: <path d="M3 2h5a6 6 0 010 12H3V9.5h5a1.5 1.5 0 000-3H3z" fill="currentColor" />,
   },
+  sarvam: {
+    color: "#ff8a3d",
+    body: <path d="M8 1.5a6.5 6.5 0 106.5 6.5H11a3 3 0 11-3-3zM10 1.8V6h4.2A6.5 6.5 0 0010 1.8z" fill="currentColor" />,
+  },
   whisper: {
     color: "#e8a33c",
     body: (

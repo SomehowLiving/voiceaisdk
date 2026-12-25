@@ -83,6 +83,27 @@ const whisper = scene((ctx, t) => {
   ctx.fillRect(147, 73, 22, 4);
 });
 
+/* Sarvam: rings of sound spreading from one voice, over a warm dusk. */
+const sarvam = scene((ctx, t) => {
+  band(ctx, [[0, "#0d0503"], [1, "#2a0f06"]], -60, 460);
+  glow(ctx, 240, 145, 240, "rgba(255,120,40,1)", 0.28);
+  for (let i = 0; i < 7; i++) {
+    const age = (t * 0.22 + i / 7) % 1;
+    const radius = 18 + 190 * age;
+    const dots = 24 + 6 * i;
+    ctx.globalAlpha = 0.85 * (1 - age);
+    ctx.fillStyle = i % 2 ? "#ffd2a8" : "#ff8a3d";
+    for (let k = 0; k < dots; k++) {
+      const angle = (k / dots) * Math.PI * 2 + (i % 2 ? t : -t) * 0.12;
+      ctx.fillRect(240 + Math.cos(angle) * radius - 2, 145 + Math.sin(angle) * radius * 0.72 - 2, 4, 4);
+    }
+  }
+  ctx.globalAlpha = 1;
+  glow(ctx, 240, 145, 40 + 6 * Math.sin(3 * t), "rgba(255,190,120,1)", 0.9);
+  ctx.fillStyle = "#fff1e0";
+  ctx.fillRect(233, 138, 14, 14);
+});
+
 /* Deepgram: a spectrogram streaming in from the right, with a bright playhead. */
 const deepgram = scene((ctx, t) => {
   band(ctx, [[0, "#020806"], [1, "#06140d"]], -60, 460);
@@ -248,6 +269,7 @@ export type ProviderSlide = {
 
 export const PROVIDER_SLIDES: ProviderSlide[] = [
   { id: "deepgram", name: "Deepgram", line: "Cloud speech in both directions, with partial results as the caller talks.", href: "/docs/providers/deepgram", paint: deepgram },
+  { id: "sarvam", name: "Sarvam", line: "Hindi, nine more Indian languages and English, heard and spoken in the cloud.", href: "/docs/providers/sarvam", paint: sarvam },
   { id: "moonshine", name: "Moonshine", line: "English speech-to-text on your own server. No account, no key.", href: "/docs/providers/whisper", paint: moonshine },
   { id: "whisper", name: "Whisper", line: "Speech-to-text in many languages, on your own machine.", href: "/docs/providers/whisper", paint: whisper },
   { id: "kokoro", name: "Kokoro", line: "28 English voices that run without the cloud.", href: "/docs/providers/kokoro", paint: kokoro },
