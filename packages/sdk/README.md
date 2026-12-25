@@ -46,7 +46,7 @@ session.on("placement", (e) => console.log(`${e.stage} → ${e.provider} (${e.pl
 console.log(session.placement.stt); // { provider: "deepgram", placement: "cloud", candidates: [...] }
 ```
 
-A provider reports itself unavailable instead of failing later: `deepgram()` without `DEEPGRAM_API_KEY`, `apiKey` or `accessToken` (or when the browser is offline) is skipped, and the reason is kept in `session.placement`.
+A provider reports itself unavailable instead of failing later: `deepgram()` without `DEEPGRAM_API_KEY`, `apiKey` or `accessToken` (or when the browser is offline) is skipped, and the reason is kept in `session.placement`. When Deepgram stops answering, the call fails after `timeoutMs` (default 10 seconds) and the next provider takes over.
 
 ## Conversations
 

@@ -3,7 +3,9 @@ import { describe, test } from "node:test";
 import { pcmToBytes } from "../src/audio/pcm.ts";
 import { decodeWav } from "../src/audio/wav.ts";
 import { createSession } from "../src/index.ts";
+import { createProvider } from "../src/provider/index.ts";
 import { deepgram, deepgramToken } from "../src/providers/deepgram.ts";
+import type { PlacementEvent } from "../src/types.ts";
 import { FakeSocket, tick, tone, until } from "./helpers.ts";
 
 type Call = { url: string; init: RequestInit };
@@ -237,6 +239,94 @@ describe("deepgram()", () => {
     };
     await assert.rejects(listen(401), { code: "auth", status: 401 });
     await assert.rejects(listen(200), { code: "network" });
+  });
+
+  describe("when Deepgram stops answering", () => {
+    const never = (init: RequestInit) =>
+      new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason), { once: true }));
+    const spare = () =>
+      createProvider({
+        name: "spare",
+        placement: "server",
+        capabilities: {},
+        async transcribe() {
+          return { text: "from the spare" };
+        },
+        async speak() {
+          return tone(200);
+        },
+      });
+
+    test("speech moves to the next provider, and the stalled request is stopped", async () => {
+      const { signals, fn } = stalling();
+      await using session = await createSession({ tts: [deepgram({ apiKey: "k", fetch: fn, timeoutMs: 100 }), spare()] });
+      const events: PlacementEvent[] = [];
+      session.on("placement", (event) => events.push(event));
+      const { audio } = await session.speak("Hello there.");
+      assert.ok(audio.length > 0);
+      assert.equal(events[0].provider, "spare");
+      assert.equal(events[0].error?.code, "timeout");
+      assert.equal(events[0].error?.message, "deepgram: No answer within 0.1 s");
+      assert.equal(signals.length, 1, "a stalled request is not tried again");
+      assert.ok(signals[0].aborted);
+    });
+
+    test("speech that stalls halfway fails instead of hanging", async () => {
+      const { fn } = fakeFetch(
+        () => new Response(new ReadableStream({ start: (controller) => controller.enqueue(pcmToBytes(tone(100))) })),
+      );
+      const ctx = { signal: new AbortController().signal, sampleRate: 16000, encoding: "pcm16" as const };
+      let samples = 0;
+      await assert.rejects(
+        async () => {
+          for await (const pcm of deepgram({ apiKey: "k", fetch: fn, timeoutMs: 40 }).speak!("Hello", ctx) as AsyncIterable<Int16Array>) samples += pcm.length;
+        },
+        { code: "timeout" },
+      );
+      assert.equal(samples, 1600);
+    });
+
+    test("transcribe moves on, but allows for the length of the audio", async () => {
+      const { fn } = stalling();
+      await using session = await createSession({ stt: [deepgram({ apiKey: "k", fetch: fn, timeoutMs: 40 }), spare()] });
+      const started = performance.now();
+      assert.equal((await session.transcribe(pcmToBytes(tone(200)))).text, "from the spare");
+      assert.ok(performance.now() - started >= 230);
+    });
+
+    test("a stream that never opens, or never finishes, is a timeout", async () => {
+      class Silent extends FakeSocket {
+        constructor(_url: string, opens = true) {
+          super();
+          if (opens) setTimeout(() => this.dispatch("open"), 0);
+        }
+      }
+      class NeverOpens extends Silent {
+        constructor(url: string) {
+          super(url, false);
+        }
+      }
+      async function* audio() {
+        yield tone(100);
+      }
+      const { fn, calls } = fakeFetch(() => Response.json({}));
+      for (const WebSocket of [NeverOpens, Silent as unknown as typeof NeverOpens]) {
+        const ctx = { signal: new AbortController().signal, sampleRate: 16000, encoding: "pcm16" as const };
+        await assert.rejects(
+          async () => {
+            for await (const _ of deepgram({ apiKey: "k", fetch: fn, WebSocket, timeoutMs: 40 }).listen!(audio(), ctx));
+          },
+          { code: "timeout" },
+        );
+      }
+      assert.equal(calls.length, 0, "a stall is not a refused key, so there is nothing to ask");
+    });
+
+    function stalling() {
+      const signals: AbortSignal[] = [];
+      const fn = ((_: unknown, init: RequestInit) => (signals.push(init.signal!), never(init))) as unknown as typeof fetch;
+      return { signals, fn };
+    }
   });
 
   test("deepgramToken calls the grant endpoint with the API key", async () => {

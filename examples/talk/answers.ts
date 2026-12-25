@@ -10,8 +10,25 @@ const system = `You are a friendly voice assistant in a demo of a voice SDK. You
 Answer in one to three short, plain sentences. No lists, no markdown, no emoji, no web addresses.
 If your last answer was cut off, don't repeat it; answer what the person just said.`;
 
-/** Streams a language model's answer as it is written. */
-export async function* ask(text: string, history: readonly HistoryItem[], signal: AbortSignal): AsyncGenerator<string> {
+/** Streams a language model's answer as it is written. Fails when the service sends nothing for `timeoutMs`. */
+export async function* ask(text: string, history: readonly HistoryItem[], signal: AbortSignal, timeoutMs: number): AsyncGenerator<string> {
+  const stalled = new AbortController();
+  const late = () => stalled.abort(new Error(`The language model did not answer within ${timeoutMs / 1000} s`));
+  let timer = setTimeout(late, timeoutMs);
+  try {
+    for await (const piece of stream(text, history, AbortSignal.any([signal, stalled.signal]))) {
+      clearTimeout(timer);
+      yield piece;
+      timer = setTimeout(late, timeoutMs);
+    }
+  } catch (error) {
+    throw stalled.signal.aborted ? stalled.signal.reason : error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function* stream(text: string, history: readonly HistoryItem[], signal: AbortSignal): AsyncGenerator<string> {
   const response = await fetch(`${url}/chat/completions`, {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },

@@ -198,3 +198,8 @@ button:focus-visible {
     grid-column: 1;
   }
 }
+
+/* Who took over, between turns. */
+#talk > .note:not(:has(+ .note)) {
+  padding-bottom: 12px;
+}

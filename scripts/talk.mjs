@@ -7,6 +7,13 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const example = `${root}examples/talk`;
 const env = `${root}packages/sdk/.env.local`;
 
+// Starting again would replace the SDK files a running page is using.
+const url = `http://localhost:${process.env.PORT ?? 4010}`;
+if (await fetch(`${url}/setup`, { signal: AbortSignal.timeout(2000) }).then((r) => r.ok, () => false)) {
+  console.error(`The page is already running at ${url}. To restart it, press Ctrl+C where it runs, then run this again.`);
+  process.exit(1);
+}
+
 if (spawnSync("bun", ["--version"]).error) {
   console.error("This page needs Bun. Install it from https://bun.sh, then run this again.");
   process.exit(1);
