@@ -60,6 +60,14 @@ const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 let silenceMs = 0;
 let lastAnswer: HTMLElement | undefined;
 
+function showStages(placement: Extract<ServerMessage, { type: "ready" }>["stages"]) {
+  const names = { vad: "Speech detection", stt: "Speech to text", tts: "Text to speech" };
+  stages.hidden = false;
+  stages.textContent = (["vad", "stt", "tts"] as const)
+    .map((stage) => `${names[stage]}: ${placement[stage] ? `${placement[stage].provider} (${placement[stage].placement})` : "built in"}`)
+    .join(" · ");
+}
+
 function receive(message: ServerMessage) {
   switch (message.type) {
     case "status":
@@ -67,11 +75,14 @@ function receive(message: ServerMessage) {
     case "ready": {
       silenceMs = message.silenceMs;
       show("Listening");
-      const names = { vad: "Speech detection", stt: "Speech to text", tts: "Text to speech" };
-      stages.hidden = false;
-      stages.textContent = (["vad", "stt", "tts"] as const)
-        .map((stage) => `${names[stage]}: ${message.stages[stage] ? `${message.stages[stage].provider} (${message.stages[stage].placement})` : "built in"}`)
-        .join(" · ");
+      return showStages(message.stages);
+    }
+    case "switched": {
+      showStages(message.stages);
+      const line = document.createElement("p");
+      line.className = "note";
+      line.textContent = message.text;
+      talk.append(line);
       return;
     }
     case "said":

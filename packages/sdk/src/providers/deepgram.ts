@@ -3,7 +3,7 @@ import { encodeWav } from "../audio/wav.ts";
 import { errorFromStatus, toVoiceError, VoiceError } from "../errors.ts";
 import { createProvider, pcmChunks, responseBytes } from "../provider/index.ts";
 import type { Provider, ProviderContext, TranscriptEvent, Voice, Word } from "../types.ts";
-import { anySignal, AsyncQueue } from "../util/async.ts";
+import { anySignal, AsyncQueue, within } from "../util/async.ts";
 import { attachSocket, type SocketLike } from "../util/socket.ts";
 
 export interface DeepgramOptions {
@@ -22,6 +22,11 @@ export interface DeepgramOptions {
   endpointingMs?: number;
   /** Label speakers in transcripts. Default false. */
   diarize?: boolean;
+  /**
+   * How long Deepgram may go without answering, in ms, before the call fails with `timeout` and the next
+   * provider in a fallback list takes over. `transcribe` gets the length of its audio on top. Default 10000.
+   */
+  timeoutMs?: number;
   /** Default `https://api.deepgram.com`. */
   baseUrl?: string;
   /** For tests and custom runtimes. */
@@ -36,6 +41,8 @@ const TTS_RATES = [16000, 24000, 8000, 48000, 32000];
 export function deepgram(options: DeepgramOptions = {}): Provider {
   const base = (options.baseUrl ?? "https://api.deepgram.com").replace(/\/$/, "");
   const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const timeoutMs = options.timeoutMs ?? 10_000;
+  const stalled = (ms: number) => () => new VoiceError("timeout", { provider: NAME, message: `No answer within ${Math.round(ms / 100) / 10} s` });
   const apiKey = () => options.apiKey ?? readEnv("DEEPGRAM_API_KEY");
 
   /** Retries once when the connection drops before a response, so one bad socket does not lose a caller's turn. */
@@ -108,13 +115,18 @@ export function deepgram(options: DeepgramOptions = {}): Provider {
 
     async transcribe(audio, ctx) {
       const { header } = await credentials();
-      const response = await request(`${base}/v1/listen?${sttQuery(ctx, {})}`, {
+      const stop = new AbortController();
+      const answer = request(`${base}/v1/listen?${sttQuery(ctx, {})}`, {
         method: "POST",
         headers: { Authorization: header, "Content-Type": "audio/wav" },
         body: encodeWav(audio, ctx.sampleRate) as BodyInit,
-        signal: ctx.signal,
-      }).then(check);
-      const json = (await response.json()) as DeepgramPrerecorded;
+        signal: anySignal(ctx.signal, stop.signal),
+      })
+        .then(check)
+        .then((response) => response.json() as Promise<DeepgramPrerecorded>);
+      // A long recording takes a while to upload, so it gets longer.
+      const limit = timeoutMs + (audio.length / ctx.sampleRate) * 1000;
+      const json = await within(answer, limit, stalled(limit)).finally(() => stop.abort());
       const channel = json.results?.channels?.[0];
       const alternative = channel?.alternatives?.[0];
       return {
@@ -173,13 +185,21 @@ export function deepgram(options: DeepgramOptions = {}): Provider {
           }
         }) as (event: never) => void);
       });
-      const opening = connected.catch(async (error: unknown) => {
-        throw await explainRefusal(error, header, ctx.signal);
+      const opening = within(connected, timeoutMs, stalled(timeoutMs)).catch(async (error: unknown) => {
+        throw VoiceError.is(error, "timeout") ? error : await explainRefusal(error, header, ctx.signal);
       });
+
+      // Once all the audio is sent, Deepgram owes the rest of the transcript.
+      let lastWords: ReturnType<typeof setTimeout> | undefined;
+      const awaitLastWords = () => {
+        clearTimeout(lastWords);
+        lastWords = setTimeout(() => events.end(stalled(timeoutMs)()), timeoutMs);
+      };
 
       attachSocket(socket, {
         message(data) {
           if (typeof data !== "string") return;
+          if (lastWords) awaitLastWords();
           let message: DeepgramStreamMessage;
           try {
             message = JSON.parse(data);
@@ -233,7 +253,10 @@ export function deepgram(options: DeepgramOptions = {}): Provider {
             socket.send(pcmToBytes(chunk));
             lastSend = Date.now();
           }
-          if (!finished) socket.send(JSON.stringify({ type: "CloseStream" }));
+          if (!finished) {
+            socket.send(JSON.stringify({ type: "CloseStream" }));
+            awaitLastWords();
+          }
         } finally {
           clearInterval(keepAlive);
         }
@@ -244,6 +267,7 @@ export function deepgram(options: DeepgramOptions = {}): Provider {
         await opening;
         yield* events;
       } finally {
+        clearTimeout(lastWords);
         ctx.signal.removeEventListener("abort", abort);
         if (!finished) abort();
       }
@@ -260,13 +284,24 @@ export function deepgram(options: DeepgramOptions = {}): Provider {
         sample_rate: String(ctx.sampleRate),
         container: "none",
       });
-      const response = await request(`${base}/v1/speak?${params}`, {
+      const stop = new AbortController();
+      const answer = request(`${base}/v1/speak?${params}`, {
         method: "POST",
         headers: { Authorization: header, "Content-Type": "application/json" },
         body: JSON.stringify({ text }),
-        signal: ctx.signal,
+        signal: anySignal(ctx.signal, stop.signal),
       }).then(check);
-      yield* pcmChunks(responseBytes(response));
+      try {
+        const chunks = pcmChunks(responseBytes(await within(answer, timeoutMs, stalled(timeoutMs))));
+        for (;;) {
+          const { done, value } = await within(chunks.next(), timeoutMs, stalled(timeoutMs));
+          if (done) return;
+          yield value;
+        }
+      } finally {
+        // Closes the connection when the audio stalled or nobody wants the rest of it.
+        stop.abort();
+      }
     },
 
     async listVoices({ signal }): Promise<Voice[]> {

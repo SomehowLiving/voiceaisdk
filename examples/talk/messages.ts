@@ -4,6 +4,8 @@ import type { StageName, StagePlacement, TurnMetrics } from "voiceai-sdk";
 export type ServerMessage =
   | { type: "ready"; stages: Partial<Record<StageName, StagePlacement>>; silenceMs: number }
   | { type: "status"; text: string }
+  /** Something in the cloud stopped answering, so this computer took over. */
+  | { type: "switched"; stages: Partial<Record<StageName, StagePlacement>>; text: string }
   | { type: "said"; text: string; final: boolean }
   /** `first` starts a new reply. If the last one was never spoken, this one replaces it. */
   | { type: "reply"; text: string; first: boolean }

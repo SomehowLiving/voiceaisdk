@@ -75,6 +75,15 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+/** Rejects with `error()` when `promise` takes longer than `ms`. The work itself is not stopped. */
+export function within<T>(promise: Promise<T>, ms: number, error: () => unknown): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(error()), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
 /** Rejects with the abort reason as soon as `signal` aborts. */
 export function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;

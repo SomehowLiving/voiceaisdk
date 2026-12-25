@@ -70,6 +70,7 @@ const deepgram: DocPage = {
         ["`voice`", "`aura-2-thalia-en`", "Voice when neither the session nor `speak` sets one."],
         ["`endpointingMs`", "`300`", "Silence after which `listen` ends an utterance."],
         ["`diarize`", "`false`", "Label speakers."],
+        ["`timeoutMs`", "`10000`", "How long Deepgram may go without answering before the call fails with `timeout`. `transcribe` gets the length of its audio on top."],
         ["`baseUrl`", "`https://api.deepgram.com`", "For a regional or self-hosted endpoint."],
       ],
     ),
@@ -118,6 +119,7 @@ const deepgram: DocPage = {
     ul(
       "`speed` is refused with `unsupported`. The adapter does not offer it.",
       "Without a key, or when the browser is offline, the provider reports itself unavailable and a fallback list moves on.",
+      "On a stalled connection, a fallback list moves on after `timeoutMs`. For live calls, 4000 or so keeps the silence short.",
       "A request dropped by the network is retried once. A rejected key is reported as `auth`, also on streams.",
     ),
   ],

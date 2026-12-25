@@ -28,6 +28,12 @@ Put keys in `packages/sdk/.env.local`, which git ignores.
 160 MB of models on the first call. With it, your voice stays on this computer. If you also pick the language
 model, the text of what you said goes to that service.
 
+## When the internet fails
+
+If a cloud service sends nothing for 4 seconds, something on this computer takes over until the call ends: Moonshine
+listens, Kokoro speaks, and the page repeats what you say when it can't reach the language model. The page says so, and
+the terminal shows the reason. This needs the models for "This computer", which start loading with your first call.
+
 ## What to try
 
 - Interrupt a reply halfway. The page crosses out what you didn't hear, and the agent only remembers the rest.

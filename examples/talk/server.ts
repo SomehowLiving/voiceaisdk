@@ -10,6 +10,8 @@ import type { ServerMessage, Setup } from "./messages.ts";
 
 const port = Number(process.env.PORT ?? 4010);
 const silenceMs = 700;
+/** How long a cloud service may stay silent before something else takes over. */
+const patienceMs = 4000;
 
 /* ---------- What can run here ---------- */
 
@@ -23,7 +25,7 @@ const missing = ["@huggingface/transformers", "kokoro-js", "onnxruntime-node"].f
   }
 });
 
-const cloud = deepgram();
+const cloud = deepgram({ timeoutMs: patienceMs });
 const sileroFile = `${cacheDir}/silero/silero_vad_v5.onnx`;
 const vad = device.silero(existsSync(sileroFile) ? { model: sileroFile } : {});
 const moonshine = device.moonshine({ cacheDir, dtype: "q8" });
@@ -38,20 +40,35 @@ const setup: Setup = {
 /* ---------- One call ---------- */
 
 interface Call {
+  id: number;
   where: "cloud" | "local";
   answers: "model" | "repeat";
   audio?: WebSocketTransport;
 }
 
+let calls = 0;
+
+function reason(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  return error.cause instanceof Error && !error.message.includes(error.cause.message) ? `${error.message} (${error.cause.message})` : error.message;
+}
+
 async function talk(socket: BunSocket<Call>) {
-  const { where, answers } = socket.data;
+  const { id, where, answers } = socket.data;
+  const log = (text: string) => console.log(`${new Date().toLocaleTimeString("en-GB")}  Call ${id}: ${text}`);
   const audio = (socket.data.audio = webSocketAudio(socket));
   const tell = (message: ServerMessage) => {
     if (socket.readyState === 1) socket.send(JSON.stringify(message));
   };
 
+  log(`started, speech ${where === "local" ? "on this computer" : "in the cloud"}, ${answers === "model" ? `answers from ${model}` : "repeating"}`);
   try {
-    let pipeline: Pipeline = { stt: cloud, tts: cloud, ...(setup.local === true ? { vad } : {}) };
+    let pipeline: Pipeline = { stt: cloud, tts: cloud };
+    if (where === "cloud" && setup.local === true) {
+      pipeline = { vad, stt: [cloud, moonshine], tts: [cloud, kokoro] };
+      // Load the backups now, so that switching to them is quick.
+      for (const backup of [moonshine, kokoro]) backup.ext.preload().catch((error) => log(`${backup.name} could not load: ${reason(error)}`));
+    }
     if (where === "local") {
       pipeline = { vad, stt: moonshine, tts: kokoro };
       tell({ type: "status", text: "Loading the models" });
@@ -68,17 +85,41 @@ async function talk(socket: BunSocket<Call>) {
     session.on("speech.start", () => tell({ type: "speaking" }));
     session.on("speech.end", ({ heard, text, interrupted }) => tell({ type: "spoken", heard, text, interrupted }));
     session.on("metrics", (metrics) => tell({ type: "timing", metrics }));
-    session.on("error", (error) => tell({ type: "problem", text: error.cause instanceof Error ? error.cause.message : error.message }));
+    session.on("error", (error) => {
+      log(`problem: ${reason(error)}`);
+      tell({ type: "problem", text: reason(error) });
+    });
+    session.on("placement", ({ stage, provider, from, error }) => {
+      if (!from) return;
+      const silent = error?.code === "timeout" || error?.code === "network";
+      const job = stage === "stt" ? "listening" : "speaking";
+      log(`${provider} took over ${job} from ${from}${error ? ` (${reason(error)})` : ""}`);
+      tell({ type: "switched", stages: session.placement, text: `${from} ${silent ? "stopped answering" : "failed"}, so ${provider} on this computer took over ${job}.` });
+    });
     session.connect(audio);
 
+    let modelAnswers = answers === "model";
     const reply = async function* (text: string, history: readonly HistoryItem[], signal: AbortSignal) {
-      const source = answers === "model" ? ask(text, history, signal) : [`You said: ${text}`];
       let first = true;
-      for await (const piece of source) {
+      const write = (piece: string) => {
         tell({ type: "reply", text: piece, first });
         first = false;
-        yield piece;
+        return piece;
+      };
+      if (modelAnswers) {
+        try {
+          for await (const piece of ask(text, history, signal, patienceMs)) yield write(piece);
+          return;
+        } catch (error) {
+          if (signal.aborted) throw error;
+          // Waiting again on every turn would make the call unusable, so this lasts until the next call.
+          log(`the language model failed, repeating from now on: ${reason(error)}`);
+          modelAnswers = false;
+          if (!first) return;
+          yield write("I can't reach the language model, so I'll repeat what you say. ");
+        }
       }
+      yield write(`You said: ${text}`);
     };
 
     // Listen from the start, so the greeting can be interrupted like any other reply.
@@ -90,8 +131,12 @@ async function talk(socket: BunSocket<Call>) {
     await conversation;
   } catch (error) {
     // The first call to a missing key or package fails here.
-    if (socket.readyState === 1) tell({ type: "problem", text: error instanceof Error ? error.message : String(error) });
+    if (socket.readyState === 1) {
+      log(`failed: ${reason(error)}`);
+      tell({ type: "problem", text: reason(error) });
+    }
   } finally {
+    log("ended");
     socket.close(1000);
   }
 }
@@ -112,7 +157,7 @@ Bun.serve<Call>({
     if (!ours.has(request.headers.get("origin") ?? "")) return new Response("Forbidden", { status: 403 });
     const where = searchParams.get("where") === "local" ? "local" : "cloud";
     const answers = searchParams.get("answers") === "model" && model ? "model" : "repeat";
-    return server.upgrade(request, { data: { where, answers } }) ? undefined : new Response("Expected a WebSocket", { status: 426 });
+    return server.upgrade(request, { data: { id: ++calls, where, answers } }) ? undefined : new Response("Expected a WebSocket", { status: 426 });
   },
   websocket: {
     open: (socket) => talk(socket),
