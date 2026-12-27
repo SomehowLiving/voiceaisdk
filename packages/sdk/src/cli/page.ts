@@ -17,9 +17,10 @@ export const page = `<!doctype html>
       </header>
 
       <form id="setup">
-        <fieldset class="wide">
+        <fieldset class="wide three">
           <legend>Language</legend>
-          <label><input type="radio" name="language" value="en" checked /><span><b>English</b><small id="en-note"></small></span></label>
+          <label><input type="radio" name="language" value="both" checked /><span><b><span lang="hi">हिन्दी</span> + English</b><small id="both-note"></small></span></label>
+          <label><input type="radio" name="language" value="en" /><span><b>English</b><small id="en-note"></small></span></label>
           <label><input type="radio" name="language" value="hi" /><span><b lang="hi">हिन्दी</b><small id="hi-note"></small></span></label>
         </fieldset>
         <fieldset>
@@ -139,6 +140,9 @@ fieldset.wide {
   grid-column: 1 / -1;
   display: grid;
   grid-template-columns: 1fr 1fr;
+}
+fieldset.three {
+  grid-template-columns: 1fr 1fr 1fr;
 }
 fieldset.wide label + label {
   border-top: 1px solid var(--line);

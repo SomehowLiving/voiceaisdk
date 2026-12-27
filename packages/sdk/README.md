@@ -202,6 +202,15 @@ const session = await createSession(sarvam(), { language: "hi" });
 
 Speaking a language the provider has no voice for fails with `unsupported`.
 
+With a list, a conversation starts in the first language and follows the caller when they switch:
+
+```ts
+const session = await createSession(sarvam(), { language: ["hi", "en"] });
+session.on("language", ({ from, language }) => console.log(`${from} to ${language}`));
+```
+
+The script of the words tells Hindi and English apart. Languages that share a script need a provider that reports what it heard, which Cartesia's and AssemblyAI's live streams do not. "Okay" or "thank you" never switches the language. We tried Hindi and English live with six providers and generated voices, and no other pair.
+
 ## Writing a provider
 
 ```ts

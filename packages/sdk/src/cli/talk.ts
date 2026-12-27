@@ -6,10 +6,11 @@ import type { ModelProvider } from "../device/index.ts";
 import { createSession, type Pipeline, type TurnContext } from "../session.ts";
 import { webSocketAudio } from "../transports/ws.ts";
 import type { Provider } from "../types.ts";
+import { languageName } from "../util/languages.ts";
 import type { SocketLike } from "../util/socket.ts";
 import type { Language, ServerMessage } from "./messages.ts";
 import { page, style } from "./page.ts";
-import { answerModel, describe, mainSpeaker, PATIENCE_MS, providers, ready, titleOf } from "./setup.ts";
+import { answerModel, describe, mainSpeaker, PATIENCE_MS, providers, ready, SPOKEN, titleOf } from "./setup.ts";
 import { acceptWebSocket } from "./socket.ts";
 
 const SILENCE_MS = 700;
@@ -18,7 +19,7 @@ const SILENT_PEAK = 30;
 const SILENT_AFTER_S = 6;
 
 /** What the page itself says. */
-const LINES: Record<Language, { ask: string; learn: string; repeat: string; unreachable: string; said: string }> = {
+const LINES: Record<"en" | "hi", { ask: string; learn: string; repeat: string; unreachable: string; said: string }> = {
   en: {
     ask: "Hi, I'm listening. Ask me anything.",
     learn: "Hi. To learn your voice, I need a sentence or two. What did you do today?",
@@ -34,10 +35,13 @@ const LINES: Record<Language, { ask: string; learn: string; repeat: string; unre
     said: "आपने कहा: ",
   },
 };
+const ASK_BOTH = "नमस्ते! आप मुझसे हिन्दी या English, दोनों में बात कर सकते हैं।";
+const HINDI = `Use everyday spoken Hindi. Keep common English words in English, written in Latin letters, like "table book हो गई है". Speak of yourself in the feminine, but never of the caller, whose gender you do not know: "आप देख सकते हैं".`;
 const INSTRUCTIONS: Record<Language, string> = {
-  en: "You are a friendly voice assistant in a demo of a voice SDK. If they want Hindi, tell them to hang up and choose Hindi at the top of the page.",
+  both: `You are a friendly voice assistant in a demo of a voice SDK. When you speak Hindi: ${HINDI}`,
+  en: "You are a friendly voice assistant in a demo of a voice SDK. If they want Hindi, tell them to hang up and choose it at the top of the page.",
   // The default voices are women's.
-  hi: "You are a friendly voice assistant in a demo of a voice SDK. Use everyday spoken Hindi. Keep common English words in English, written in Latin letters, like \"table book हो गई है\". Speak of yourself in the feminine.",
+  hi: `You are a friendly voice assistant in a demo of a voice SDK. ${HINDI}`,
 };
 
 interface Wishes {
@@ -65,7 +69,7 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
 
   /** The chosen provider, then what this computer can do itself. Automatic keeps the whole list. */
   function choose(language: Language, listen: string, speak: string): Pipeline {
-    const { vad, stt, tts } = input.pipeline({ language });
+    const { vad, stt, tts } = input.pipeline({ language: SPOKEN[language] });
     const only = (list: Provider[], name: string) => {
       if (name === "auto") return list;
       const chosen = list.find((provider) => provider.name === name);
@@ -77,7 +81,6 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
 
   async function talk(socket: SocketLike, { language, listen, speak, answers, onlyMe }: Wishes) {
     const id = ++calls;
-    const say = LINES[language];
     const note = (text: string) => log(`${new Date().toLocaleTimeString("en-GB")}  Call ${id}: ${text}`);
     const connection = webSocketAudio(socket);
     let turns = 0;
@@ -101,14 +104,15 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
     try {
       const pipeline = choose(language, listen, speak);
       await using session = await createSession(pipeline, {
-        language,
+        language: SPOKEN[language],
         vad: { silenceMs: SILENCE_MS },
         ...(onlyMe ? { mainSpeaker: (voices ??= mainSpeaker()) } : {}),
         idleTimeoutMs: 2 * 60_000,
         timeoutMs: 15 * 60_000,
       });
+      const say = () => LINES[session.language === "hi" ? "hi" : "en"];
       const { stt, tts } = session.placement;
-      note(`started in ${language === "hi" ? "Hindi" : "English"}, ${titleOf(stt!.provider)} listens, ${titleOf(tts!.provider)} speaks, ${answers === "model" ? `${model} answers` : "repeating"}${onlyMe ? ", hearing one person only" : ""}`);
+      note(`started in ${SPOKEN[language].map(languageName).join(" and ")}, ${titleOf(stt!.provider)} listens, ${titleOf(tts!.provider)} speaks, ${answers === "model" ? `${model} answers` : "repeating"}${onlyMe ? ", hearing one person only" : ""}`);
 
       // Load what is needed now, and the backups in the background, so that switching to them is quick.
       const loading: Promise<void>[] = [];
@@ -130,6 +134,10 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
       session.on("transcript", (e) => {
         if (e.type === "final") turns++;
         tell({ type: "said", text: e.text, final: e.type === "final" });
+      });
+      session.on("language", (e) => {
+        note(`went over to ${languageName(e.language)}`);
+        tell({ type: "language", name: languageName(e.language) });
       });
       session.on("ignored", (e) => {
         if (e.reason === "speaker") others++;
@@ -166,13 +174,13 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
           // Waiting again on every turn would make the call unusable, so this lasts until the next call.
           note("no answer from the language model, repeating from now on");
           unreachable = true;
-          yield write(say.unreachable);
+          yield write(say().unreachable);
         }
-        yield write(`${say.said}${text}`);
+        yield write(`${say().said}${text}`);
       }
 
       // A voice learned from more than a few words is recognized more reliably.
-      const greeting = onlyMe ? say.learn : brain ? say.ask : say.repeat;
+      const greeting = onlyMe ? say().learn : language === "both" ? ASK_BOTH : brain ? say().ask : say().repeat;
       session.connect(audio);
       tell({ type: "ready", stages: session.placement, silenceMs: SILENCE_MS, onlyMe });
       tell({ type: "reply", text: greeting, first: true });
@@ -216,7 +224,7 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
     const socket = acceptWebSocket(request, stream, head);
     if (!socket) return;
     void talk(socket, {
-      language: wish.get("language") === "hi" ? "hi" : "en",
+      language: (["both", "hi"] as const).find((one) => one === wish.get("language")) ?? "en",
       listen: wish.get("listen") ?? "auto",
       speak: wish.get("speak") ?? "auto",
       onlyMe: wish.get("hears") === "me",

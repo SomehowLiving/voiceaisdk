@@ -89,6 +89,16 @@ function onlyAcknowledges(tokens: Token[]): boolean {
   return tokens.length > 0;
 }
 
+const GREETINGS = wordSet("hello, hi, hey, please, thanks, bye, goodbye, sorry, namaste, नमस्ते, नमस्कार, हेलो, हैलो, हाय, प्लीज, प्लीज़, थैंक्स, यस, धन्यवाद, शुक्रिया, बाय, सॉरी");
+const THANK = wordSet("thank, थैंक");
+
+/** How many words say something about the language: people say "okay", "hello" and "thank you" in any of theirs. */
+export function tellingWords(text: string): number {
+  const all = tokenize(text);
+  const tokens = all.filter(({ word }, i) => !GREETINGS.has(word) && !isNumber(word) && !THANK.has(word) && !(i > 0 && THANK.has(all[i - 1].word)));
+  return onlyAcknowledges(tokens) ? 0 : tokens.length;
+}
+
 /** Marks the words that were said in the same order as the agent said them, two or more at a time. */
 function markEcho(tokens: Token[], agent: Token[]): boolean[] {
   // Numbers are skipped, because "nine" may come back as "9:00".

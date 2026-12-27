@@ -73,7 +73,7 @@ export function assemblyai(options: AssemblyAIOptions = {}): Provider {
     async transcribe(audio, ctx) {
       const config = {
         timestamps: true,
-        ...(ctx.language ? { language_codes: baseLanguage(ctx.language) } : {}),
+        ...(ctx.languages ? { language_codes: ctx.languages.map(baseLanguage) } : ctx.language ? { language_codes: baseLanguage(ctx.language) } : {}),
         ...(options.keyterms?.length ? { keyterms_prompt: options.keyterms } : {}),
       };
       const form = new FormData();
@@ -81,7 +81,7 @@ export function assemblyai(options: AssemblyAIOptions = {}): Provider {
       const json = await client.transcribe<{ text?: string; words?: AssemblyAIWord[] }>(`https://sync${zone}.assemblyai.com/v1/transcribe`, audio, ctx, form, "audio", {
         "X-AAI-Model": options.model ?? "universal-3-6-pro",
       });
-      return { text: json.text?.trim() ?? "", words: toWords(json.words), language: ctx.language };
+      return { text: json.text?.trim() ?? "", words: toWords(json.words), language: ctx.languages ? undefined : ctx.language };
     },
 
     listen(audio, ctx) {
@@ -90,7 +90,8 @@ export function assemblyai(options: AssemblyAIOptions = {}): Provider {
         encoding: "pcm_s16le",
         sample_rate: String(ctx.sampleRate),
       });
-      if (ctx.language) params.set("language_codes", JSON.stringify([baseLanguage(ctx.language)]));
+      const spoken = ctx.languages ?? (ctx.language ? [ctx.language] : []);
+      if (spoken.length) params.set("language_codes", JSON.stringify(spoken.map(baseLanguage)));
       if (options.keyterms?.length) params.set("keyterms_prompt", JSON.stringify(options.keyterms));
       if (options.endpointingMs !== undefined) params.set("max_turn_silence", String(options.endpointingMs));
       if (options.voiceFocus) {

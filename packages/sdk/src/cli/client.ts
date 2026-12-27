@@ -19,6 +19,7 @@ function show(text: string, problem = false) {
 /* ---------- Setup ---------- */
 
 const setup: Setup = await (await fetch("/setup")).json();
+const LANGUAGES = ["both", "en", "hi"] as const;
 const usable = (choices: Choice[]) => choices.filter(({ ready }) => ready === true);
 const works = (language: Language) => usable(setup.listen[language]).length > 0 && usable(setup.speak[language]).length > 0;
 
@@ -44,16 +45,18 @@ function fill(select: HTMLSelectElement, choices: Choice[]) {
   select.value = choices.some(({ id, ready }) => id === before && ready === true) ? before : "auto";
 }
 function showChoices() {
-  const language: Language = option("language", "hi").checked ? "hi" : "en";
+  const language = LANGUAGES.find((one) => option("language", one).checked) ?? "en";
   fill($<HTMLSelectElement>("#listen"), setup.listen[language]);
   fill($<HTMLSelectElement>("#speak"), setup.speak[language]);
 }
-for (const language of ["en", "hi"] as const) {
+for (const language of LANGUAGES) {
   const [listen, speak] = [usable(setup.listen[language]).length, usable(setup.speak[language]).length];
   option("language", language).disabled = !works(language);
-  $(`#${language}-note`).textContent = works(language) ? `${listen} can listen, ${speak} can speak` : `Nothing here can ${listen ? "speak" : "listen to"} it yet`;
+  const able = works(language) ? `${listen} can listen, ${speak} can speak` : `Nothing here can ${listen ? "speak" : "listen to"} it yet`;
+  $(`#${language}-note`).textContent = language === "both" && works(language) ? "Follows you when you switch" : able;
 }
-if (!works("en") && works("hi")) option("language", "hi").checked = true;
+const usual = LANGUAGES.find(works);
+if (usual) option("language", usual).checked = true;
 $("#model-note").textContent = setup.model ?? "Set GROQ_API_KEY or TALK_MODEL to use one";
 option("answers", "model").disabled = !setup.model;
 option("answers", setup.model ? "model" : "repeat").checked = true;
@@ -62,8 +65,8 @@ if (setup.onlyMe !== true) {
   $("#me-note").textContent = `Not available: ${setup.onlyMe}`;
 } else if (localStorage.getItem("hears") === "me") option("hears", "me").checked = true;
 showChoices();
-for (const language of ["en", "hi"]) option("language", language).addEventListener("change", showChoices);
-if (!works("en") && !works("hi")) {
+for (const language of LANGUAGES) option("language", language).addEventListener("change", showChoices);
+if (!usual) {
   callButton.disabled = true;
   show("Nothing is ready yet. The terminal says what is missing.", true);
 }
@@ -157,6 +160,8 @@ function receive(message: ServerMessage) {
         show("Thinking");
       }
       return;
+    case "language":
+      return note(talk, `Now in ${message.name}`);
     case "ignored": {
       // A partial transcript may be on screen already.
       asking?.remove();

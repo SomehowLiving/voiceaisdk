@@ -354,6 +354,52 @@ const interruptions: DocPage = {
   ],
 };
 
+const languages: DocPage = {
+  slug: "guides/languages",
+  title: "Speak several languages",
+  description: "Follow callers who move between languages, such as Hindi and English, in the middle of a call.",
+  section,
+  blocks: [
+    p("List the languages your agent speaks. The call starts in the first one, and follows the caller when they switch:"),
+    ts(`
+      import { agent, auto, createSession } from "voiceai-sdk";
+
+      await using session = await createSession(auto(), { language: ["hi", "en"] });
+
+      session.on("language", ({ from, language }) => console.log(\`\${from} to \${language}\`));
+
+      export const run = () =>
+        session.converse(agent({ model: "groq/openai/gpt-oss-20b", instructions: "You take pizza orders." }));
+    `),
+    p("`agent()` tells the model which languages it can use and which one the caller is speaking. In your own handler, read `session.language`, and answer in that language's usual script, because the script decides how a reply is read aloud."),
+    h2("When it switches"),
+    ul(
+      "**The caller says something in another language.** From the second turn on, it takes at least three words in a language with Latin letters, or two in any other.",
+      "**The agent answers in another language**, for example after \"Can you speak Hindi?\".",
+      "**Not for words that people use in every language**, such as \"okay\", \"hello\", \"thank you\" or a number.",
+      "**Not for a few borrowed words.** \"मेरा order cancel कर दो\" stays Hindi.",
+    ),
+    p("Languages with different scripts, such as Hindi and English, are told apart by the letters of the transcript. For languages that share a script, such as Spanish and English, the session relies on what the provider detected. Cartesia's and AssemblyAI's live streams do not report that, so a call cannot follow the caller between such languages with them."),
+    h2("Providers"),
+    table(
+      ["Provider", "Listening in several languages"],
+      [
+        ["Sarvam", "Detects the language of each turn, once the caller has finished. No partial transcripts"],
+        ["ElevenLabs, OpenAI", "Live, told which languages to expect"],
+        ["AssemblyAI", "Live, told which languages to expect. Does not report which one it heard"],
+        ["Cartesia", "Live. Does not report which language it heard"],
+        ["Deepgram", "Live with Nova-3, in 55 languages. With others, it only hears the current one"],
+        ["Groq", "Detects the language of each turn. If it is not one of yours, it transcribes again in the current one"],
+        ["Whisper on the device", "Cannot detect languages. It only hears the current one"],
+      ],
+    ),
+    p("Every provider has to know every language on the list, or `createSession` fails with `unsupported`. `auto()` leaves out the ones that don't."),
+    p("**The voice stays the same person.** Sarvam and Cartesia speak English with the voice of the other language on the list, because an English voice reads Hindi with a heavy accent. ElevenLabs has one voice for everything. Other providers change the voice with the language, unless you set `voice`."),
+    h2("What we tested"),
+    p("We held live calls that moved between Hindi and English with Sarvam, Deepgram, Cartesia, ElevenLabs, AssemblyAI and Groq listening. All of them followed. The callers were generated voices, with one or two calls for each provider. Other pairs of languages, and OpenAI, have not been tried live."),
+  ],
+};
+
 const mainSpeaker: DocPage = {
   slug: "guides/main-speaker",
   title: "Listen to one person",
@@ -632,4 +678,4 @@ const cleanup: DocPage = {
   ],
 };
 
-export const guidePages: DocPage[] = [agentVoice, phoneAgent, offline, perCaller, interruptions, mainSpeaker, testing, latency, cleanup];
+export const guidePages: DocPage[] = [agentVoice, phoneAgent, offline, perCaller, interruptions, mainSpeaker, languages, testing, latency, cleanup];
