@@ -14,7 +14,7 @@ export interface SarvamOptions {
   model?: string;
   /** Text-to-speech model. Default `"bulbul:v4-flash"`. */
   voiceModel?: string;
-  /** Voice for every language, such as `"aparna_hi_customer"`. By default each language gets a voice made for it. */
+  /** Voice for every language, such as `"roopa_hi_companion"`. By default each language gets a voice made for it. */
   voice?: string;
   /** Up to 50 names or terms to listen for. */
   keyterms?: string[];
@@ -36,7 +36,8 @@ const NAME = "sarvam";
 const VOICE_MODEL = "bulbul:v4-flash";
 /** The languages Sarvam speaks, each with a voice made for it. */
 const VOICES: Record<string, string> = {
-  hi: "aparna_hi_customer",
+  // Made for mixed Hindi and English, and steadier from sentence to sentence than `aparna_hi_customer`.
+  hi: "ishita_enhi_companion",
   en: "aparna_en_companion",
   bn: "roopa_bn_conversational",
   gu: "pooja_gu_conversational",

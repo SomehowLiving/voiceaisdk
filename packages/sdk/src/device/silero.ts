@@ -1,6 +1,7 @@
 import { VoiceError } from "../errors.ts";
 import { createProvider } from "../provider/index.ts";
 import type { Provider, VadModel } from "../types.ts";
+import { loadModel } from "./onnx.ts";
 import { detectRuntime, modelAvailable, importPeer, lazy, SerialQueue } from "./runtime.ts";
 
 /** The parts of onnxruntime-web / onnxruntime-node that the SDK uses. */
@@ -64,7 +65,7 @@ export function silero(options: SileroOptions = {}): Provider {
         message: `Install ${server ? "onnxruntime-node" : "onnxruntime-web"} to run Silero VAD`,
       });
     }
-    const model = await loadModel(options.model ?? SILERO_MODEL_URL);
+    const model = await loadModel("silero", options.model ?? SILERO_MODEL_URL);
     const created = await ort.InferenceSession.create(model, {
       executionProviders: options.executionProviders ?? (server ? ["cpu"] : ["wasm"]),
       // The model is tiny. More threads only make it wait for cores that larger models are using.
@@ -119,21 +120,4 @@ export function silero(options: SileroOptions = {}): Provider {
       // The ONNX session is shared by every conversation on this provider; it is released with the page or process.
     },
   });
-}
-
-async function loadModel(model: string | Uint8Array | ArrayBuffer): Promise<Uint8Array> {
-  if (typeof model !== "string") return model instanceof Uint8Array ? model : new Uint8Array(model);
-  if (/^(https?:|blob:|data:)/.test(model)) {
-    let response: Response;
-    try {
-      response = await fetch(model);
-    } catch (cause) {
-      throw new VoiceError("network", { provider: "silero", cause, message: `Could not download ${model}` });
-    }
-    if (!response.ok) throw new VoiceError("network", { provider: "silero", message: `HTTP ${response.status} for ${model}` });
-    return new Uint8Array(await response.arrayBuffer());
-  }
-  // A file path, for server runtimes.
-  const fs = await importPeer<{ readFile(path: string): Promise<Uint8Array> }>("node:fs/promises");
-  return fs.readFile(model);
 }

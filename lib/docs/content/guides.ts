@@ -1,4 +1,4 @@
-import { type DocPage, h2, note, p, sh, table, tip, ts, ul, warn } from "../blocks";
+import { type DocPage, h2, h3, note, p, sh, table, tip, ts, ul, warn } from "../blocks";
 
 const section = "Guides";
 
@@ -349,7 +349,88 @@ const interruptions: DocPage = {
       "**`interruptions: \"immediate\"`** stops at any speech without waiting for words. It reacts sooner, but \"okay\" and echo stop the reply too.",
       "**`session.interrupt()`** stops the current reply from your own code.",
     ),
+    p("To ignore other people in the room, see [Listen to one person](/docs/guides/main-speaker)."),
     tip(undefined, "Too many false interruptions usually means background noise. Try [Silero](/docs/providers/silero) before you raise `minSpeechMs`."),
+  ],
+};
+
+const mainSpeaker: DocPage = {
+  slug: "guides/main-speaker",
+  title: "Listen to one person",
+  description: "Ignore other people and televisions near the caller, and hear from the sound of a pause whether they have finished.",
+  section,
+  blocks: [
+    p("By default, the session takes every voice for the caller's. Somebody talking in the same room gets an answer, or cuts off a reply. Two small models that run next to your code can help. Both are off until you ask for them."),
+    h2("Only the caller"),
+    sh("npm install onnxruntime-node"),
+    ts(`
+      import { createSession } from "voiceai-sdk";
+      import { deepgram } from "voiceai-sdk/deepgram";
+      import { device } from "voiceai-sdk/device";
+
+      const model = device.voiceprint({ cacheDir: "./models" }); // share it between calls
+
+      await using session = await createSession(deepgram(), {
+        mainSpeaker: { model },
+      });
+
+      session.on("ignored", ({ reason }) => {
+        if (reason === "speaker") console.log("Somebody else was talking");
+      });
+    `),
+    p("The first clear voice of a call is the caller. The session learns it as they talk, and works with every speech-to-text provider and language. The voiceprint stays in memory and is gone when the session closes."),
+    table(
+      ["Heard", "What the session does"],
+      [
+        ["Somebody else, while the caller is quiet", "Ignores it, and emits `ignored` with the reason `speaker`"],
+        ["Somebody else, during a reply", "Keeps talking"],
+        ["Somebody else, right after the caller", "Ends the caller's turn there and answers it"],
+        ["The caller, with a quieter voice behind them", "Listens to the whole turn. The words behind may still be transcribed"],
+        ["Less than a second of speech, like \"yes\"", "Takes it for the caller, unless somebody else was just talking"],
+        ["A new voice, after 30 seconds without the caller", "Accepts it as well, in case the phone was passed on"],
+      ],
+    ),
+    h3("Options"),
+    table(
+      ["Option", "What it does", "Default"],
+      [
+        ["`model`", "Recognizes voices", "Required"],
+        ["`sample`", "A few seconds of the caller, as 16 kHz mono PCM, when you know who will call", "Learned from the call"],
+        ["`threshold`", "How alike a voice must be, from 0 to 1. Higher ignores more people, and at some point the caller", "`0.25`"],
+        ["`acceptAfterMs`", "How long the caller must be away before a new voice is accepted", "`30000`"],
+      ],
+    ),
+    h3("How well it works"),
+    p("We tested it with 14 generated voices in English and Hindi. Alone, the caller was recognized in 14 of 14 sentences, and somebody else was ignored in 12 of 14. The two it missed sounded much like the caller. In five live calls through Deepgram, Groq and Sarvam, it ignored the second person, except for one scrap of a sentence, which we then fixed."),
+    ul(
+      "**Two people at once is the hard case.** With a second voice about half as loud as the caller, parts of the caller's sentence were sometimes ignored.",
+      "**If somebody else talks first,** they are taken for the caller. Pass a `sample` if that matters.",
+      "**Interruptions take longer,** because a reply only stops after about a second of the caller's voice.",
+      "**It isn't a security check.** It tells voices apart, but doesn't prove who is calling.",
+    ),
+    warn(undefined, "In some places a voiceprint counts as biometric data, even when it is never stored. Check whether you need the caller's consent."),
+    h2("Hear when they have finished"),
+    p("A pause can end a sentence or interrupt it. The session [looks at the words](/docs/guides/interruptions) to tell. `endOfTurn` also listens to how the caller sounds, which helps in sentences like \"I went to the shop and\", and in languages without a word list."),
+    ts(`
+      import { createSession } from "voiceai-sdk";
+      import { deepgram } from "voiceai-sdk/deepgram";
+      import { device } from "voiceai-sdk/device";
+
+      await using session = await createSession(deepgram(), {
+        endOfTurn: device.smartTurn({ cacheDir: "./models" }),
+      });
+    `),
+    p("When the caller doesn't sound finished, the session waits up to `vad.unfinishedMs` longer. In our test with generated voices, it noticed 20 of 24 unfinished sentences, but also took 5 of 28 finished ones for unfinished. Those answers came up to 1.5 seconds later."),
+    h2("The models"),
+    table(
+      ["Model", "Size", "License"],
+      [
+        ["`device.voiceprint()`: [WeSpeaker](https://github.com/wenet-e2e/wespeaker) ResNet34-LM, trained on VoxCeleb", "26 MB", "CC BY 4.0, which asks you to credit the authors"],
+        ["`device.smartTurn()`: [Smart Turn](https://github.com/pipecat-ai/smart-turn) v3.2 by Pipecat, for 23 languages", "9 MB", "BSD 2-Clause"],
+      ],
+    ),
+    p("They are downloaded on first use. Without `cacheDir`, that happens every time your program starts. On a server they run in their own process, and each check took about a tenth of a second on a laptop. If one fails, the session reports an `error` once and goes on without it."),
+    note(undefined, "Browsers can't download the voiceprint model from its default address. Host the file yourself and pass its URL as `model`. We haven't tested either model in a browser."),
   ],
 };
 
@@ -535,4 +616,4 @@ const cleanup: DocPage = {
   ],
 };
 
-export const guidePages: DocPage[] = [agentVoice, phoneAgent, offline, perCaller, interruptions, testing, latency, cleanup];
+export const guidePages: DocPage[] = [agentVoice, phoneAgent, offline, perCaller, interruptions, mainSpeaker, testing, latency, cleanup];

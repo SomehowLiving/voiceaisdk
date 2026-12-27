@@ -57,6 +57,10 @@ if (!works("en") && works("hi")) option("language", "hi").checked = true;
 $("#model-note").textContent = setup.model ?? "Set GROQ_API_KEY or TALK_MODEL to use one";
 option("answers", "model").disabled = !setup.model;
 option("answers", setup.model ? "model" : "repeat").checked = true;
+if (setup.onlyMe !== true) {
+  option("hears", "me").disabled = true;
+  $("#me-note").textContent = `Not available: ${setup.onlyMe}`;
+}
 showChoices();
 for (const language of ["en", "hi"]) option("language", language).addEventListener("change", showChoices);
 if (!works("en") && !works("hi")) {
@@ -155,6 +159,7 @@ function receive(message: ServerMessage) {
       asking?.remove();
       asking = undefined;
       const turn = answering ?? lastAnswer;
+      if (message.reason === "speaker") return note(turn ?? talk, "It heard somebody else and ignored them.");
       if (turn) note(turn, message.reason === "echo" ? "It heard its own voice and ignored it." : `You said "${message.text}", so it kept going.`);
       return;
     }

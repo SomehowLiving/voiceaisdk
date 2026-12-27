@@ -237,7 +237,7 @@ describe("cartesia()", () => {
     assert.deepEqual(json(), {
       model_id: "sonic-3.6",
       transcript: "नमस्ते",
-      voice: "4459a9a5-69d6-4680-b970-e13dc51845b6",
+      voice: "ce45ddca-5f4b-4047-ada3-3fce2bc78acd",
       language: "hi",
       output_format: { container: "raw", encoding: "pcm_s16le", sample_rate: 16000 },
     });
@@ -286,6 +286,18 @@ describe("assemblyai()", () => {
     await done;
     assert.deepEqual(events.map((e) => `${e.type} ${e.text} ${e.startMs}-${e.endMs}`), ["partial One 0-100", "final One. 0-100", "final Two. 200-300"]);
     assert.equal(opened[0].socket.closedWith, 1000);
+  });
+
+  test("listen asks to follow the main speaker only when told to", async () => {
+    for (const voiceFocus of [undefined, "far-field"] as const) {
+      const { opened, done, send } = listening((options) => assemblyai({ ...options, voiceFocus, voiceFocusThreshold: 0.9 }), once(tone(100)), { language: "en" });
+      await until(() => opened.length === 1);
+      assert.equal(opened[0].url.searchParams.get("voice_focus"), voiceFocus ?? null);
+      assert.equal(opened[0].url.searchParams.get("voice_focus_threshold"), voiceFocus ? "0.9" : null);
+      send({ type: "Begin" });
+      send({ type: "Termination" });
+      await done;
+    }
   });
 
   test("speak names the language, and refuses the ones it only understands", async () => {

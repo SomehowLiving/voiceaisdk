@@ -91,7 +91,7 @@ export function agent(options: AgentOptions): Agent {
     let wrote = false;
     try {
       const request: ModelRequest = {
-        instructions: [instructions, SPOKEN, language && `Speak ${languageName(language)}, written in its usual script.`].filter(Boolean).join("\n\n"),
+        instructions: [instructions, SPOKEN, language && spokenIn(languageName(language))].filter(Boolean).join("\n\n"),
         messages: [
           ...history.map(({ role, text: said, interrupted }) => ({ role, content: interrupted ? `${said} [interrupted]`.trim() : said })),
           { role: "user" as const, content: text },
@@ -125,6 +125,11 @@ export function agent(options: AgentOptions): Agent {
   }
 
   return Object.assign(reply, greeting ? { greeting } : {});
+}
+
+/** The voice belongs to one language, and reads others with a heavy accent. */
+function spokenIn(language: string): string {
+  return `Speak ${language}, written in its usual script. Your voice cannot speak other languages: if they ask for one, say so in ${language}, and do not write phrases in it.`;
 }
 
 function languageName(code: string): string {

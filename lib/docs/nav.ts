@@ -68,6 +68,7 @@ export const NAV: NavItem[] = [
       link("Run without the cloud", "/docs/guides/run-offline"),
       link("One session per caller", "/docs/guides/per-caller-sessions"),
       link("Interruptions and barge-in", "/docs/guides/interruptions"),
+      link("Listen to one person", "/docs/guides/main-speaker"),
       link("Test with mock()", "/docs/guides/testing-with-mock"),
       link("Latency and audio formats", "/docs/guides/latency-and-audio"),
       link("Clean up sessions", "/docs/guides/cleanup"),
