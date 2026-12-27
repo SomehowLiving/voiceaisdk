@@ -64,6 +64,31 @@ if (!works("en") && !works("hi")) {
   show("Nothing is ready yet. The terminal says what is missing.", true);
 }
 
+/* ---------- Microphones ---------- */
+
+const microphones = $<HTMLSelectElement>("#microphone");
+const silent = $("#silent");
+const REMEMBERED = "microphone";
+
+/** Browsers only tell the names once the microphone has been allowed. */
+async function listMicrophones(current = microphones.value || localStorage.getItem(REMEMBERED) || "") {
+  const found = (await navigator.mediaDevices.enumerateDevices()).filter(({ kind, deviceId }) => kind === "audioinput" && deviceId);
+  const named = found.filter(({ label }) => label);
+  microphones.replaceChildren(...(named.length ? [] : [new Option("The browser's default", "")]), ...named.map(({ label, deviceId }) => new Option(label, deviceId)));
+  if (named.some(({ deviceId }) => deviceId === current)) microphones.value = current;
+}
+await listMicrophones();
+navigator.mediaDevices.addEventListener("devicechange", () => void listMicrophones());
+
+async function openMicrophone(): Promise<MediaStream> {
+  const wanted = microphones.value || localStorage.getItem(REMEMBERED);
+  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
+  // Not `exact`: a microphone that was unplugged should not stop the call.
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...audio, ...(wanted ? { deviceId: wanted } : {}) } });
+  await listMicrophones(stream.getAudioTracks()[0]?.getSettings().deviceId);
+  return stream;
+}
+
 /* ---------- The conversation on screen ---------- */
 
 let asking: HTMLElement | undefined;
@@ -176,6 +201,7 @@ function receive(message: ServerMessage) {
 /* ---------- The call ---------- */
 
 let call: AudioSocket | undefined;
+let restarting = false;
 let stopMeter = () => {};
 
 function meter(stream: MediaStream, context: AudioContext) {
@@ -185,12 +211,22 @@ function meter(stream: MediaStream, context: AudioContext) {
   source.connect(analyser);
   const samples = new Float32Array(analyser.fftSize);
   const bar = $("#level i");
+  const started = performance.now();
+  let heard = false;
   let frame = 0;
   const draw = () => {
     analyser.getFloatTimeDomainData(samples);
     const rms = Math.sqrt(samples.reduce((sum, s) => sum + s * s, 0) / samples.length);
+    // Even a quiet room is louder than this. Virtual microphones without their app give pure silence.
+    heard ||= rms > 0.0005;
+    const muted = muteButton.getAttribute("aria-pressed") === "true";
+    if (heard) silent.hidden = true;
+    else if (!muted && silent.hidden && performance.now() - started > 4000) {
+      silent.textContent = `No sound from "${stream.getAudioTracks()[0]?.label || "the microphone"}" yet. If you are talking, choose another microphone above.`;
+      silent.hidden = false;
+    }
     const level = Math.max(0, Math.min(1, (20 * Math.log10(rms + 1e-6) + 60) / 50));
-    bar.style.transform = `scaleX(${muteButton.getAttribute("aria-pressed") === "true" ? 0 : level})`;
+    bar.style.transform = `scaleX(${muted ? 0 : level})`;
     frame = requestAnimationFrame(draw);
   };
   draw();
@@ -198,6 +234,7 @@ function meter(stream: MediaStream, context: AudioContext) {
     cancelAnimationFrame(frame);
     source.disconnect();
     bar.style.transform = "scaleX(0)";
+    silent.hidden = true;
   };
 }
 
@@ -210,7 +247,7 @@ async function start() {
   show("Waiting for the microphone");
   let stream: MediaStream | undefined;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    stream = await openMicrophone();
     show("Connecting");
     call = await connectAudioSocket(`ws://${location.host}/voice?${query}`, { stream });
   } catch (error) {
@@ -226,7 +263,8 @@ async function start() {
     // "mark" and "clear" belong to the audio connection.
     if (message.type !== "mark" && message.type !== "clear") receive(message);
   });
-  for (const input of choices.querySelectorAll("fieldset")) input.disabled = true;
+  // The microphone can still be changed, which starts the call again.
+  for (const input of choices.querySelectorAll<HTMLFieldSetElement>("fieldset:not(#microphones)")) input.disabled = true;
   stopMeter = meter(stream, call.context);
   callButton.disabled = false;
   callButton.textContent = "Hang up";
@@ -238,12 +276,23 @@ async function start() {
   stream.getTracks().forEach((track) => track.stop());
   call = undefined;
   for (const input of choices.querySelectorAll("fieldset")) input.disabled = false;
+  if (restarting) {
+    restarting = false;
+    return start();
+  }
   callButton.textContent = "Start talking";
   callButton.classList.remove("live");
   muteButton.hidden = true;
   muteButton.setAttribute("aria-pressed", "false");
   if (!state.classList.contains("problem")) show("Call ended");
 }
+
+microphones.addEventListener("change", () => {
+  localStorage.setItem(REMEMBERED, microphones.value);
+  if (!call) return;
+  restarting = true;
+  call.close();
+});
 
 callButton.addEventListener("click", () => (call ? call.close() : start()));
 muteButton.addEventListener("click", () => {

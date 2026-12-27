@@ -183,7 +183,7 @@ const commands: DocPage = {
     sh(`
       npx voiceai-sdk talk
     `),
-    p("Opens a page on http://localhost:4010 where you can talk to the SDK. Choose the language, who listens, who speaks and who answers. Under each reply it shows what you heard before you interrupted, and where the time went. `--port` changes the port."),
+    p("Opens a page on http://localhost:4010 where you can talk to the SDK. Choose the language, who listens, who speaks, who answers and which microphone to use. If no sound arrives, the page tells you, and the terminal logs it. Under each reply it shows what you heard before you interrupted, and where the time went. `--port` changes the port."),
     table(
       ["Variable", "What it does"],
       [
@@ -403,7 +403,7 @@ const roadmap: DocPage = {
     p("These have automated tests, but have not been used for real yet:"),
     ul(
       "A live phone call through Twilio.",
-      "A person at a real microphone. We tested the browser connection with recordings in its place.",
+      "More than a first try with a real microphone. One person has talked to it, in English through Deepgram, for under two minutes. All other tests used recorded or generated voices.",
       "On-device models inside a browser.",
       "Deepgram access tokens for browsers.",
       "OpenAI transcripts and Groq speech. Both services refused our account, for lack of credits and unaccepted terms.",

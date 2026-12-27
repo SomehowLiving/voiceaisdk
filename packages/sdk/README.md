@@ -259,7 +259,7 @@ Known limits:
 
 The page now runs from the package itself, and offers every provider. We tested it again in Chrome with recordings: an English call with an interruption, a call where ElevenLabs refused and Kokoro took over, and a Hindi call with Sarvam listening and Cartesia speaking. `auto()` and `agent()` also held short conversations in English and Hindi with a Groq model, including tools and a refused key.
 
-Not yet tested: `agent()` with OpenAI or OpenRouter models, a real microphone or live caller, a real Twilio call, on-device models in a browser, downloading models through `cacheDir` (the test models were fetched beforehand), Deepgram browser tokens, and Cloudflare Workers.
+Not yet tested: `agent()` with OpenAI or OpenRouter models, a real microphone beyond one short English call through Deepgram, a real Twilio call, on-device models in a browser, downloading models through `cacheDir` (the test models were fetched beforehand), Deepgram browser tokens, and Cloudflare Workers.
 
 Not built yet: packages for the AI SDK, Mastra and OpenAI Agents, an OpenAI Realtime adapter, turn detection from tone of voice or a model, OpenTelemetry export, Google Cloud, Azure, AWS and OpenRouter providers, LiveKit and React Native.
 
