@@ -33,7 +33,8 @@ export function providers(): AutoInput {
 
 /** What it takes to listen to one person only. */
 export function mainSpeaker(): MainSpeakerOptions {
-  return { model: device.voiceprint({ cacheDir: process.env.VOICE_MODELS_DIR }) };
+  const cacheDir = process.env.VOICE_MODELS_DIR;
+  return { model: device.voiceprint({ cacheDir }), isolator: device.isolator({ cacheDir }) };
 }
 
 export async function ready(provider: Provider): Promise<true | string> {

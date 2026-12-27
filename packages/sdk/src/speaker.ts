@@ -1,13 +1,18 @@
 import { concatPcm } from "./audio/pcm.ts";
-import { Resampler } from "./audio/resample.ts";
-import type { SpeakerModel } from "./types.ts";
+import { resample, Resampler } from "./audio/resample.ts";
+import type { SpeakerModel, VoiceIsolator } from "./types.ts";
 
 export interface MainSpeakerOptions {
   /** Recognizes voices: `device.voiceprint()`. */
   model: SpeakerModel;
+  /** Removes everybody else from the sound, also while the caller talks: `device.isolator()`. Needs about a third of a CPU core per call. */
+  isolator?: VoiceIsolator;
   /** A recording of the caller, 16 kHz mono PCM, a few seconds long. By default the first clear voice of the call is the caller. */
   sample?: Int16Array;
-  /** How alike a voice must be to count as the caller, from 0 to 1. Default 0.25. Higher ignores more people, and at some point the caller. */
+  /**
+   * How alike a voice must be to count as the caller, from 0 to 1. Default 0.3, and 0.05 lower until a few
+   * seconds of the caller have been heard. Higher ignores more people, and at some point the caller.
+   */
   threshold?: number;
   /** Accept one more voice once nobody known has talked for this long, as when the phone is passed on. Default 30000. */
   acceptAfterMs?: number;
@@ -32,8 +37,24 @@ const SURELY_CALLER = 0.1;
 const SURELY_OTHER = -0.1;
 const TYPICAL_CALLER = 0.3;
 const TYPICAL_OTHER = -0.1;
+/** A voice is well known after this much speech. Until then it is easier to pass, and everything that passes is learned. */
+const EARLY_MS = 5000;
+/** How much easier it is at first. A voiceprint of one short sentence is less like the next one. */
+const EASIER = 0.05;
+/** Later ones have to be this much more alike than needed. */
+const LEARN = 0.05;
+/** How unlike the caller a voice must be before it is learned as somebody else's. */
+const STRANGER = -0.12;
+/** Somebody else is only compared with after this much of their speech. */
+const FAMILIAR_MS = 2000;
+const MAX_OTHERS = 4;
 /** Somebody who talks over the caller makes them sound less like themselves, which must not lose them their turn. */
 const OVERLAP = 0.05;
+/** How much less like the caller a voice may be once an isolator has removed the others. */
+export const ISOLATED = 0.1;
+/** An isolator learns the caller from this much of their speech, and again whenever there is this much more. */
+const CLIP_MS = 1500;
+const CLIP_MAX_MS = 10_000;
 
 export type Who = "caller" | "other";
 
@@ -59,13 +80,21 @@ export class MainSpeaker {
   /** The first caller is never forgotten, whoever talks later. */
   readonly #voices: KnownVoice[] = [];
   #sample: Int16Array | undefined;
+  /** Other people heard in this call. Knowing them too makes it easier to tell the caller apart. */
+  readonly #others: KnownVoice[] = [];
+  #stranger: Float32Array | undefined;
+  /** The first voice, heard while the agent was talking. It may be the agent's own. */
+  #unsure: KnownVoice | undefined;
   /** Learned once the next window sounds as much like the caller. Otherwise somebody else may have started talking in it. */
   #lesson: { voice: KnownVoice; print: Float32Array; ms: number; margin: number } | undefined;
   #heardAt = 0;
+  /** Speech of the caller, for an isolator. */
+  #clip: Int16Array = new Int16Array(0);
+  #voice: Int16Array | undefined;
 
   constructor(options: MainSpeakerOptions) {
     this.#model = options.model;
-    this.#threshold = options.threshold ?? 0.25;
+    this.#threshold = options.threshold ?? 0.3;
     this.#acceptAfterMs = options.acceptAfterMs ?? 30_000;
     this.#sample = options.sample;
   }
@@ -73,6 +102,15 @@ export class MainSpeaker {
   /** Whether there is a voice to compare with. */
   get known(): boolean {
     return this.#voices.length > 0 || !!this.#sample;
+  }
+
+  /**
+   * Speech of the caller, the same array until there is clearly more of it. Undefined before they are known, and
+   * after they have been away for so long that somebody else may be the caller now.
+   */
+  voice(now: number, agentAt: number): Int16Array | undefined {
+    if (this.#sample) return this.#sample;
+    return this.#away(now, agentAt) ? undefined : this.#voice;
   }
 
   preload(): Promise<void> | undefined {
@@ -85,60 +123,119 @@ export class MainSpeaker {
       const sample = this.#sample;
       this.#sample = undefined;
       const ms = sample.length / (RATE / 1000);
+      this.#clip = this.#voice = sample;
       this.#voices.push({ sum: unit(await this.#model.embed(sample)).map((v) => v * ms), ms });
       this.#heardAt = now;
     }
     const ms = pcm.length / (RATE / 1000);
     learn &&= ms >= MIN_MS;
     const print = unit(await this.#model.embed(pcm));
-    let best: KnownVoice | undefined;
-    let alike = -1;
-    for (const voice of this.#voices) {
-      const score = dot(print, unit(voice.sum));
-      if (score > alike) [best, alike] = [voice, score];
-    }
+    const [best, alike] = closest(this.#voices, print);
     // Less speech is less alike, whoever says it.
-    const margin = alike - this.#threshold + (ms < WINDOW_MS ? 0.05 : 0);
+    let margin = alike - this.#limit(best) + (ms < WINDOW_MS ? 0.05 : 0);
+    const [, rival] = closest(this.#others.filter((voice) => voice.ms >= FAMILIAR_MS), print);
+    // Once there is somebody to compare with, being closer to the caller than to them counts too.
+    if (best && rival > -1) margin = 0.7 * margin + 0.3 * (alike - rival);
     if (best && margin >= 0) {
       this.#heardAt = now;
-      const sure = learn && margin >= SURELY_CALLER;
+      this.#stranger = undefined;
+      const sure = learn && margin >= (best.ms < EARLY_MS ? 0 : LEARN);
       const lesson = this.#lesson;
-      if (sure && lesson && margin >= lesson.margin - 0.1) this.#learn(lesson.voice, lesson.print, lesson.ms);
+      if (sure && lesson && margin >= lesson.margin - 0.1) {
+        this.#learn(lesson.voice, lesson.print);
+        this.#keep(pcm.subarray(-STEP_MS * (RATE / 1000)));
+      }
       this.#lesson = sure && best.ms < ENOUGH_MS ? { voice: best, print, ms, margin } : undefined;
       return margin;
     }
     this.#lesson = undefined;
-    const away = now - Math.max(this.#heardAt, agentAt) >= this.#acceptAfterMs;
-    if (best && (!learn || !away || this.#voices.length >= MAX_VOICES)) return margin;
+    if (best && (!learn || !this.#away(now, agentAt) || this.#voices.length >= MAX_VOICES)) {
+      if (learn && margin < STRANGER) this.#meet(print, ms);
+      else this.#stranger = undefined;
+      return margin;
+    }
     if (learn) {
       this.#voices.push({ sum: print.map((v) => v * ms), ms });
+      this.#clip = new Int16Array(0);
+      this.#keep(pcm);
+      this.#heardAt = now;
+    } else if (ms >= MIN_MS) {
+      const [same, close] = closest(this.#unsure ? [this.#unsure] : [], print);
+      if (same && close >= this.#threshold) this.#learn(same, print);
+      else this.#unsure = { sum: print.map((v) => v * ms), ms };
       this.#heardAt = now;
     }
     return SURELY_CALLER;
   }
 
-  #learn(voice: KnownVoice, print: Float32Array, ms: number): void {
-    voice.sum = voice.sum.map((v, i) => v + print[i] * ms);
-    voice.ms += ms;
+  /** Somebody talked over the agent. `caller`: their words show that it was not the agent's own voice. */
+  settle(caller: boolean): void {
+    if (caller && this.#unsure && !this.#voices.length) this.#voices.push(this.#unsure);
+    this.#unsure = undefined;
+  }
+
+  #away(now: number, agentAt: number): boolean {
+    return now - Math.max(this.#heardAt, agentAt) >= this.#acceptAfterMs;
+  }
+
+  #keep(pcm: Int16Array): void {
+    if (this.#clip.length >= CLIP_MAX_MS * (RATE / 1000)) return;
+    this.#clip = concatPcm([this.#clip, pcm]);
+    const more = this.#clip.length - (this.#clip.length > pcm.length ? (this.#voice?.length ?? 0) : 0);
+    if (more >= CLIP_MS * (RATE / 1000)) this.#voice = this.#clip;
+  }
+
+  /** Learns somebody else's voice, from the second window in a row that is nothing like the caller. */
+  #meet(print: Float32Array, ms: number): void {
+    const before = this.#stranger;
+    this.#stranger = print;
+    if (!before) return;
+    const [known, alike] = closest(this.#others, print);
+    if (known && (alike >= this.#threshold || this.#others.length >= MAX_OTHERS)) {
+      if (known.ms < ENOUGH_MS) this.#learn(known, print);
+    } else {
+      this.#others.push({ sum: print.map((v) => v * ms), ms });
+    }
+  }
+
+  /** Windows overlap, so each one only adds a step of new speech. */
+  #learn(voice: KnownVoice, print: Float32Array): void {
+    voice.sum = voice.sum.map((v, i) => v + print[i] * STEP_MS);
+    voice.ms += STEP_MS;
+  }
+
+  #limit(voice: KnownVoice | undefined): number {
+    const known = Math.max(0, Math.min(1, ((voice?.ms ?? 0) - WINDOW_MS) / (EARLY_MS - WINDOW_MS)));
+    return this.#threshold - EASIER * (1 - known);
   }
 }
+
+/** Returns how much more alike the caller `pcm` is than it has to be. `heard`: the same sound after an isolator. */
+export type Judge = (pcm: Int16Array, heard?: Int16Array) => Promise<number>;
+
+type Frame = { at: number; pcm: Int16Array; heard?: Int16Array };
 
 /** Follows who is talking through one stretch of sound. */
 export class SpeakerWatch {
   /** Undefined until there has been enough speech to tell. */
   who: Who | undefined;
-  readonly #judge: (pcm: Int16Array) => Promise<number>;
+  readonly #judge: Judge;
   readonly #known: () => boolean;
   /** `at` is where in the stretch this voice began, in samples of the input. */
   readonly #onVoice: (who: Who, at: number) => void;
   readonly #resampler: Resampler;
+  readonly #heard: Resampler;
   readonly #scale: number;
   /** Frames with sound. Silence says nothing about who is talking. */
-  #voiced: { at: number; pcm: Int16Array }[] = [];
+  #voiced: Frame[] = [];
+  /** The last speech of anybody, with what an isolator removed. */
+  readonly #around: Int16Array[] = [];
+  #loudestAround = 0;
   #voicedMs = 0;
   #judgedMs = 0;
   #loudest = 0;
   #rest: Int16Array = new Int16Array(0);
+  #restHeard = this.#rest;
   #at = 0;
   /** The first window that sounded like somebody else than `who`. */
   #doubt: Who | undefined;
@@ -147,32 +244,42 @@ export class SpeakerWatch {
   #running: Promise<void> | undefined;
   #closed = false;
 
-  constructor(rate: number, judge: (pcm: Int16Array) => Promise<number>, known: () => boolean, onVoice: (who: Who, at: number) => void) {
+  constructor(rate: number, judge: Judge, known: () => boolean, onVoice: (who: Who, at: number) => void) {
     this.#resampler = new Resampler(rate, RATE);
+    this.#heard = new Resampler(rate, RATE);
     this.#scale = rate / RATE;
     this.#judge = judge;
     this.#known = known;
     this.#onVoice = onVoice;
   }
 
-  push(input: Int16Array): void {
-    const pcm = this.#resampler.process(input);
-    const all = this.#rest.length ? concatPcm([this.#rest, pcm]) : pcm;
+  /** What was going on before this stretch, for when that is all there is to judge a scrap by. */
+  recall(before: Int16Array): void {
+    const pcm = resample(before, this.#scale * RATE, RATE);
+    for (let i = 0; i + FRAME <= pcm.length; i += FRAME) this.#hearAround(pcm.slice(i, i + FRAME));
+  }
+
+  /** `heard`: the same sound after an isolator. Only moments with sound in it are judged. */
+  push(input: Int16Array, heard = input): void {
+    const add = (rest: Int16Array, pcm: Int16Array) => (rest.length ? concatPcm([rest, pcm]) : pcm);
+    const all = add(this.#rest, this.#resampler.process(input));
+    const loud = heard === input && this.#rest === this.#restHeard ? all : add(this.#restHeard, this.#heard.process(heard));
     let i = 0;
     for (; i + FRAME <= all.length; i += FRAME) {
       const frame = all.slice(i, i + FRAME);
-      let energy = 0;
-      for (const s of frame) energy += s * s;
-      const level = Math.sqrt(energy / FRAME);
+      const isolated = loud === all ? undefined : loud.slice(i, i + FRAME);
+      if (isolated) this.#hearAround(frame);
+      const level = loudness(isolated ?? frame);
       this.#loudest = Math.max(this.#loudest * 0.999, level);
       if (level > 60 && level > this.#loudest * 0.06) {
-        this.#voiced.push({ at: this.#at, pcm: frame });
+        this.#voiced.push({ at: this.#at, pcm: frame, heard: isolated });
         this.#voicedMs += FRAME_MS;
         if (this.#voiced.length > 400) this.#voiced.shift();
       }
       this.#at += FRAME;
     }
     this.#rest = all.slice(i);
+    this.#restHeard = loud === all ? this.#rest : loud.slice(i);
     const due = this.#judgedMs ? this.#judgedMs + STEP_MS : this.#known() ? MIN_MS : WINDOW_MS;
     if (this.#voicedMs >= due && !this.#running && !this.#closed) this.#running = this.#run().finally(() => (this.#running = undefined));
   }
@@ -185,6 +292,13 @@ export class SpeakerWatch {
     await this.#running;
     if (this.#closed) return;
     if (!this.#judgedMs && this.#voicedMs >= MIN_MS) await this.#run();
+    // An isolator can leave a scrap of what somebody else said. The sound it came from is long enough to judge.
+    if (!this.#judgedMs && this.#around.length * FRAME_MS >= MIN_MS && this.#known()) {
+      this.#judgedMs = this.#voicedMs;
+      const margin = await this.#judge(concatPcm(this.#around));
+      // It removed most of this, which is a sign of somebody else. So there is no benefit of the doubt here.
+      if (margin < ISOLATED && !this.#closed) this.#decide("other", 0);
+    }
     if (!this.#judgedMs && afterOther && this.#voicedMs >= SCRAP_MS) {
       const margin = await this.#judge(concatPcm(this.#voiced.map((f) => f.pcm)));
       if (margin < -OVERLAP && !this.#closed) this.#decide("other", 0);
@@ -200,7 +314,8 @@ export class SpeakerWatch {
   async #run(): Promise<void> {
     this.#judgedMs = this.#voicedMs;
     const frames = this.#voiced.slice(-WINDOW_MS / FRAME_MS);
-    const margin = await this.#judge(concatPcm(frames.map((f) => f.pcm)));
+    const isolated = frames.flatMap((f) => f.heard ?? []);
+    const margin = await this.#judge(concatPcm(frames.map((f) => f.pcm)), isolated.length === frames.length ? concatPcm(isolated) : undefined);
     if (this.#closed) return;
     this.#windows.push({ at: frames.map((f) => f.at), margin });
     if (this.#windows.length > 5) this.#windows.shift();
@@ -213,6 +328,13 @@ export class SpeakerWatch {
     const sure = this.who ? margin >= SURELY_CALLER || margin < SURELY_OTHER : who === "caller";
     if (sure || this.#doubt === who) this.#decide(who, this.who ? this.#change() : 0);
     else this.#doubt = who;
+  }
+
+  #hearAround(frame: Int16Array): void {
+    const level = loudness(frame);
+    this.#loudestAround = Math.max(this.#loudestAround * 0.999, level);
+    if (level > 60 && level > this.#loudestAround * 0.06) this.#around.push(frame);
+    if (this.#around.length > WINDOW_MS / FRAME_MS) this.#around.shift();
   }
 
   #decide(who: Who, at: number): void {
@@ -249,6 +371,23 @@ export class SpeakerWatch {
     }
     return best;
   }
+}
+
+function loudness(frame: Int16Array): number {
+  let energy = 0;
+  for (const s of frame) energy += s * s;
+  return Math.sqrt(energy / FRAME);
+}
+
+/** The voice that is most like `print`, and how much. */
+function closest(voices: KnownVoice[], print: Float32Array): [KnownVoice | undefined, number] {
+  let best: KnownVoice | undefined;
+  let alike = -1;
+  for (const voice of voices) {
+    const score = dot(print, unit(voice.sum));
+    if (score > alike) [best, alike] = [voice, score];
+  }
+  return [best, alike];
 }
 
 function dot(a: Float32Array, b: Float32Array): number {

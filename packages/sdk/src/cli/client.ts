@@ -60,7 +60,7 @@ option("answers", setup.model ? "model" : "repeat").checked = true;
 if (setup.onlyMe !== true) {
   option("hears", "me").disabled = true;
   $("#me-note").textContent = `Not available: ${setup.onlyMe}`;
-}
+} else if (localStorage.getItem("hears") === "me") option("hears", "me").checked = true;
 showChoices();
 for (const language of ["en", "hi"]) option("language", language).addEventListener("change", showChoices);
 if (!works("en") && !works("hi")) {
@@ -118,6 +118,7 @@ function note(turn: HTMLElement, text: string) {
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 let silenceMs = 0;
+let onlyMe = false;
 let lastAnswer: HTMLElement | undefined;
 
 function showStages(placement: Extract<ServerMessage, { type: "ready" }>["stages"]) {
@@ -125,6 +126,7 @@ function showStages(placement: Extract<ServerMessage, { type: "ready" }>["stages
   stages.hidden = false;
   stages.textContent = (["vad", "stt", "tts"] as const)
     .map((stage) => `${names[stage]}: ${placement[stage] ? `${placement[stage].provider} (${placement[stage].placement})` : "built in"}`)
+    .concat(`Hears: ${onlyMe ? "only you" : "everyone"}`)
     .join(" · ");
 }
 
@@ -134,6 +136,7 @@ function receive(message: ServerMessage) {
       return show(message.text);
     case "ready": {
       silenceMs = message.silenceMs;
+      onlyMe = message.onlyMe;
       show("Listening");
       return showStages(message.stages);
     }
@@ -244,7 +247,6 @@ function meter(stream: MediaStream, context: AudioContext) {
 }
 
 async function start() {
-  const query = new URLSearchParams(new FormData(choices) as unknown as Record<string, string>);
   talk.replaceChildren();
   stages.hidden = true;
   asking = answering = lastAnswer = undefined;
@@ -254,6 +256,8 @@ async function start() {
   try {
     stream = await openMicrophone();
     show("Connecting");
+    // Read only now: the choices can still change while the browser asks for the microphone.
+    const query = new URLSearchParams(new FormData(choices) as unknown as Record<string, string>);
     call = await connectAudioSocket(`ws://${location.host}/voice?${query}`, { stream });
   } catch (error) {
     stream?.getTracks().forEach((track) => track.stop());
@@ -268,8 +272,8 @@ async function start() {
     // "mark" and "clear" belong to the audio connection.
     if (message.type !== "mark" && message.type !== "clear") receive(message);
   });
-  // The microphone can still be changed, which starts the call again.
-  for (const input of choices.querySelectorAll<HTMLFieldSetElement>("fieldset:not(#microphones)")) input.disabled = true;
+  // The microphone and who it hears can still be changed, which starts the call again.
+  for (const input of choices.querySelectorAll<HTMLFieldSetElement>("fieldset:not(#microphones, #hearing)")) input.disabled = true;
   stopMeter = meter(stream, call.context);
   callButton.disabled = false;
   callButton.textContent = "Hang up";
@@ -292,11 +296,18 @@ async function start() {
   if (!state.classList.contains("problem")) show("Call ended");
 }
 
-microphones.addEventListener("change", () => {
-  localStorage.setItem(REMEMBERED, microphones.value);
+function restart() {
   if (!call) return;
   restarting = true;
   call.close();
+}
+microphones.addEventListener("change", () => {
+  localStorage.setItem(REMEMBERED, microphones.value);
+  restart();
+});
+$("#hearing").addEventListener("change", () => {
+  localStorage.setItem("hears", option("hears", "me").checked ? "me" : "everyone");
+  restart();
 });
 
 callButton.addEventListener("click", () => (call ? call.close() : start()));

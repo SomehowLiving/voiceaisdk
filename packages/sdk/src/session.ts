@@ -4,7 +4,7 @@ import { resample, Resampler } from "./audio/resample.ts";
 import { isAbortError, toVoiceError, VoiceError } from "./errors.ts";
 import type { AutoInput } from "./auto.ts";
 import { StageSlot, type StageInput } from "./placement.ts";
-import { MainSpeaker, SpeakerWatch, type MainSpeakerOptions } from "./speaker.ts";
+import { ISOLATED, MainSpeaker, SpeakerWatch, type Judge, type MainSpeakerOptions } from "./speaker.ts";
 import { Speech, type SpeakResult, type SpeechFormat, type SynthChunk } from "./speech.ts";
 import type { Transport } from "./transport.ts";
 import type {
@@ -18,6 +18,8 @@ import type {
   StageName,
   TranscriptEvent,
   VadModel,
+  VoiceIsolator,
+  VoiceIsolatorStream,
   Word,
 } from "./types.ts";
 import { AsyncQueue, anySignal, isAsyncIterable, makeId, now, raceAbort, sleep } from "./util/async.ts";
@@ -182,6 +184,10 @@ const MAX_REPLAY_MS = 60_000;
 const UNFINISHED_MS = 1500;
 /** A model that is still loading must not keep the caller waiting for an answer. */
 const VOICE_WAIT_MS = 1000;
+/** An isolator that falls this far behind the call delays every answer. */
+const ISOLATOR_LAG_MS = 1000;
+/** How far back to look for whoever a scrap of speech belongs to. */
+const AROUND_MS = 3000;
 /** Speech that starts this soon after somebody else finished may be them again. */
 const AFTER_OTHER_MS = 1500;
 /** How much of a pause `endOfTurn` hears. Smart Turn is less accurate with more. */
@@ -249,6 +255,8 @@ export class Session implements AsyncDisposable {
   readonly #vadOptions: VadOptions | false;
   readonly #interruptions: boolean | "immediate";
   #speaker: MainSpeaker | undefined;
+  #isolator: VoiceIsolator | undefined;
+  #isolating = false;
   #endOfTurn: EndOfTurnModel | undefined;
   readonly #timeoutMs: number | undefined;
   readonly #idleTimeoutMs: number | undefined;
@@ -279,6 +287,7 @@ export class Session implements AsyncDisposable {
     this.#vadOptions = options.vad === false ? false : { ...options.vad };
     this.#interruptions = options.interruptions ?? true;
     this.#speaker = options.mainSpeaker && new MainSpeaker(options.mainSpeaker);
+    this.#isolator = options.mainSpeaker?.isolator;
     this.#endOfTurn = options.endOfTurn;
     this.#timeoutMs = options.timeoutMs;
     this.#idleTimeoutMs = options.idleTimeoutMs;
@@ -1048,7 +1057,10 @@ export class Session implements AsyncDisposable {
       const rate = model.sampleRate;
       const toVad = new Resampler(transport.inputSampleRate, rate);
       const prerollSamples = msToSamples(300 + (this.#vadOptions.minSpeechMs ?? 200), rate);
-      let preroll: Int16Array[] = [];
+      /** The same sound before other voices were removed from it, which is what the caller is recognized by. */
+      const toWatch = new Resampler(transport.inputSampleRate, rate);
+      let preroll: Heard[] = [];
+      let around: Int16Array[] = [];
       let turn: CallerTurn | undefined;
       let stretch: Stretch | undefined;
       /** When somebody else last stopped talking. */
@@ -1151,25 +1163,29 @@ export class Session implements AsyncDisposable {
         }
       };
 
-      for await (const chunk of transport.input) {
+      for await (const heard of this.#isolate(transport)) {
         if (this.closed) break;
         this.#touch();
-        this.#usage.audioInMs += samplesToMs(chunk.length, transport.inputSampleRate);
-        const pcm = toVad.process(chunk);
-        stretch?.push(pcm);
+        this.#usage.audioInMs += samplesToMs(heard.pcm.length, transport.inputSampleRate);
+        const pcm = toVad.process(heard.pcm);
+        const chunk = { pcm, raw: heard.raw === heard.pcm ? pcm : toWatch.process(heard.raw) };
+        if (this.#isolating) around = keepLast([...around, chunk.raw], msToSamples(AROUND_MS, rate));
+        stretch?.push(chunk);
         if (turn) turn.push(pcm);
         else if (!stretch) {
-          preroll.push(pcm);
-          preroll = keepLast(preroll, prerollSamples);
+          preroll.push(chunk);
+          let extra = preroll.reduce((n, { pcm }) => n + pcm.length, 0) - prerollSamples;
+          while (preroll.length > 1 && extra >= preroll[0].pcm.length) extra -= preroll.shift()!.pcm.length;
         }
         for (const event of await segmenter.push(pcm)) {
           if (event.type === "start") {
             const speaker = this.#speaker;
-            begin(preroll, !speaker?.known);
+            begin(preroll.map(({ pcm }) => pcm), !speaker?.known);
             afterOther = now() - otherAt < AFTER_OTHER_MS;
             if (speaker) {
               const over = turn!.over;
-              const current: Stretch = new Stretch(rate, turn!, (audio) => this.#sameVoice(audio, !over && !this.#overlap()), () => speaker.known, (who, at) => onVoice(current, who, at));
+              const current: Stretch = new Stretch(rate, turn!, (audio, isolated) => this.#sameVoice(audio, !over && !this.#overlap(), isolated), () => speaker.known, (who, at) => onVoice(current, who, at));
+              current.watch.recall(concatPcm(around).slice(0, -preroll.reduce((n, { raw }) => n + raw.length, 0)));
               for (const chunk of preroll) current.push(chunk);
               stretch = current;
             }
@@ -1212,19 +1228,77 @@ export class Session implements AsyncDisposable {
     ]);
   }
 
+  /** The sound of the call without other people's voices, if there is an isolator. */
+  async *#isolate(transport: Transport): AsyncGenerator<Heard> {
+    let stream: VoiceIsolatorStream | undefined;
+    // Until the model is loaded, the call goes on with everybody in it.
+    void this.#isolator?.open().then(
+      (opened) => (this.closed ? opened.close?.() : (stream = opened)),
+      (error) => this.#giveUp("mainSpeaker.isolator", error),
+    );
+    const rate = transport.inputSampleRate;
+    const toModel = new Resampler(rate, 16000);
+    const back = new Resampler(16000, rate);
+    let raw: Int16Array = new Int16Array(0);
+    let behindMs = 0;
+    let taught: Int16Array | undefined;
+    try {
+      for await (const chunk of transport.input) {
+        raw = raw.length ? concatPcm([raw, chunk]) : chunk;
+        this.#isolating = !!stream && !!this.#isolator;
+        if (stream && this.#isolator) {
+          const startedAt = performance.now();
+          const voice = this.#speaker?.voice(now(), this.#agentAt());
+          if (voice !== taught) {
+            taught = voice;
+            stream.enroll(voice).catch((error) => this.#giveUp("mainSpeaker.isolator", error));
+          }
+          try {
+            const isolated = back.process(await stream.process(toModel.process(chunk)));
+            behindMs = Math.max(0, behindMs + performance.now() - startedAt - samplesToMs(chunk.length, rate));
+            if (behindMs > ISOLATOR_LAG_MS) this.#giveUp("mainSpeaker.isolator", new Error("this computer is too slow for it"));
+            const pcm = isolated.subarray(0, raw.length);
+            if (pcm.length) yield { pcm, raw: raw.subarray(0, pcm.length) };
+            raw = raw.slice(pcm.length);
+            continue;
+          } catch (error) {
+            this.#giveUp("mainSpeaker.isolator", error);
+          }
+        }
+        yield { pcm: raw, raw };
+        raw = new Int16Array(0);
+      }
+    } finally {
+      stream?.close?.();
+    }
+  }
+
   /** The call goes on without a model that fails: everybody is the caller again, or only the words decide. */
-  #giveUp(option: "mainSpeaker" | "endOfTurn", cause: unknown): void {
-    if (option === "mainSpeaker" ? !this.#speaker : !this.#endOfTurn) return;
-    if (option === "mainSpeaker") this.#speaker = undefined;
+  #giveUp(option: "mainSpeaker" | "mainSpeaker.isolator" | "endOfTurn", cause: unknown): void {
+    if (!{ mainSpeaker: this.#speaker, "mainSpeaker.isolator": this.#isolator, endOfTurn: this.#endOfTurn }[option]) return;
+    if (option === "mainSpeaker") this.#speaker = this.#isolator = undefined;
+    else if (option === "mainSpeaker.isolator") this.#isolator = undefined;
     else this.#endOfTurn = undefined;
     const reason = cause instanceof Error ? cause.message : String(cause);
     this.#report(new VoiceError(cause instanceof VoiceError ? cause.code : "provider_error", { cause, message: `${option} stopped working and is off for the rest of the call: ${reason}` }));
   }
 
-  async #sameVoice(audio: Int16Array, learn: boolean): Promise<number> {
+  /** When the agent last talked. */
+  #agentAt(): number {
+    return this.#active ? now() : (this.#lastSpeech?.endedAt ?? 0);
+  }
+
+  async #sameVoice(audio: Int16Array, learn: boolean, isolated?: Int16Array): Promise<number> {
     if (!this.#speaker) return 1;
     try {
-      return await this.#speaker.judge(audio, { learn, now: now(), agentAt: this.#active ? now() : (this.#lastSpeech?.endedAt ?? 0) });
+      const judge = (pcm: Int16Array, learn: boolean) => this.#speaker!.judge(pcm, { learn, now: now(), agentAt: this.#agentAt() });
+      let margin = await judge(audio, learn);
+      if (!this.#isolating) return margin;
+      // Most of the others are gone already, so the caller gets the benefit of the doubt.
+      margin += ISOLATED;
+      // Somebody who talks over the caller hides their voice. Without them it may be recognized.
+      if (margin < 0 && isolated && this.#speaker?.known) margin = Math.max(margin, (await judge(isolated, false)) + ISOLATED);
+      return margin;
     } catch (error) {
       this.#giveUp("mainSpeaker", error);
       return 1;
@@ -1371,6 +1445,8 @@ export class Session implements AsyncDisposable {
     if (!text) return undefined;
     if (!turn.over) return { ...result, text };
     const judged = this.#judge(turn.over, text, true);
+    // A shortened text had some of the agent's voice in it.
+    this.#speaker?.settle(judged.kind === "speech" && judged.text === text);
     if (judged.kind === "speech") {
       this.#release(turn);
       // Word times still cover the whole turn, so they only fit an unshortened text.
@@ -1534,6 +1610,12 @@ class CallerTurn {
   }
 }
 
+interface Heard {
+  pcm: Int16Array;
+  /** The same moment as it came in, with everybody in it. */
+  raw: Int16Array;
+}
+
 /** Sound without a pause, in which different people may talk. */
 class Stretch {
   readonly watch: SpeakerWatch;
@@ -1545,16 +1627,16 @@ class Stretch {
   #recent: Int16Array[] = [];
   #length = 0;
 
-  constructor(rate: number, turn: CallerTurn, judge: (pcm: Int16Array) => Promise<number>, known: () => boolean, onVoice: (who: "caller" | "other", at: number) => void) {
+  constructor(rate: number, turn: CallerTurn, judge: Judge, known: () => boolean, onVoice: (who: "caller" | "other", at: number) => void) {
     this.turn = turn;
     this.watch = new SpeakerWatch(rate, judge, known, onVoice);
     this.#keep = msToSamples(6000, rate);
   }
 
-  push(pcm: Int16Array): void {
+  push({ pcm, raw }: Heard): void {
     this.#recent = keepLast([...this.#recent, pcm], this.#keep);
     this.#length += pcm.length;
-    this.watch.push(pcm);
+    this.watch.push(raw, pcm);
   }
 
   /** The audio from `at` on. */
@@ -1665,9 +1747,10 @@ function validateOptions(options: SessionOptions, stages: Partial<Record<StageNa
     throw new VoiceError("unsupported", { message: "mainSpeaker and endOfTurn need the session's own turn detection. Remove vad: false" });
   }
   if (options.mainSpeaker) {
-    const { model, threshold } = options.mainSpeaker;
+    const { model, threshold, isolator } = options.mainSpeaker;
     if (typeof model?.embed !== "function") throw new VoiceError("unsupported", { message: "mainSpeaker needs a model, such as { model: device.voiceprint() }" });
     if (threshold !== undefined && !(threshold > 0 && threshold < 1)) throw new VoiceError("unsupported", { message: "mainSpeaker.threshold must be between 0 and 1" });
+    if (isolator && typeof isolator.open !== "function") throw new VoiceError("unsupported", { message: "mainSpeaker.isolator needs a model, such as device.isolator()" });
   }
   if (options.endOfTurn && typeof options.endOfTurn.finished !== "function") {
     throw new VoiceError("unsupported", { message: "endOfTurn needs a model, such as device.smartTurn()" });

@@ -71,6 +71,22 @@ export interface SpeakerModel {
   preload?(): Promise<void>;
 }
 
+/** Removes everybody but the caller from the sound of a call. See `device.isolator()`. */
+export interface VoiceIsolator {
+  /** Starts one call. */
+  open(): Promise<VoiceIsolatorStream>;
+  /** Gets the model ready before the caller talks. */
+  preload?(): Promise<void>;
+}
+
+export interface VoiceIsolatorStream {
+  /** Takes 16 kHz mono in pieces of any size. Returns what is ready, which may lag behind a little. */
+  process(pcm: Int16Array): Promise<Int16Array>;
+  /** Keeps the voice in `sample`, a few seconds of the caller at 16 kHz, from now on. Without one, whoever is clearest. */
+  enroll(sample: Int16Array | undefined): Promise<void>;
+  close?(): void;
+}
+
 /** Judges from the sound of a turn whether the caller has finished. See `device.smartTurn()`. */
 export interface EndOfTurnModel {
   /** The probability (0 to 1) that the turn is complete. `pcm` is the turn so far, 16 kHz mono, ending in a pause. */

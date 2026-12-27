@@ -6,6 +6,7 @@
  * more than one thread has loaded it.
  */
 import { createRequire } from "node:module";
+import type { VoiceIsolatorStream } from "../types.ts";
 import type { KokoroEngine, KokoroModule } from "./kokoro.ts";
 import type { OnnxRun } from "./onnx.ts";
 import type { OrtModule } from "./silero.ts";
@@ -17,6 +18,7 @@ const reply = (message: WorkerReply) => process.send!(message);
 let asr: AsrPipeline | undefined;
 let tts: KokoroEngine | undefined;
 let onnx: OnnxRun | undefined;
+let isolator: VoiceIsolatorStream | undefined;
 
 /** kokoro-js reads the cache folder from its own copy of Transformers.js, which must be the one configured here. */
 function sharesTransformers(): boolean {
@@ -26,13 +28,18 @@ function sharesTransformers(): boolean {
 }
 
 async function load(spec: WorkerSpec): Promise<unknown> {
-  if (spec.kind === "onnx") {
+  if (spec.kind === "onnx" || spec.kind === "isolator") {
     let ort: OrtModule;
     try {
       const module = (await import(spec.modules?.onnx ?? "onnxruntime-node")) as OrtModule & { default?: OrtModule };
       ort = module.InferenceSession ? module : module.default!;
     } catch (cause) {
       throw Object.assign(cause as Error, { missing: true });
+    }
+    if (spec.files) {
+      const { IsolatorStream, loadIsolator } = await import("./isolator.ts");
+      isolator = new IsolatorStream(await loadIsolator(ort, spec.files, spec.device.split(",")));
+      return undefined;
     }
     const { createRun } = await import("./onnx.ts");
     onnx = await createRun(ort, spec.bytes!, spec.device.split(","));
@@ -75,6 +82,10 @@ process.on("message", async (request: WorkerRequest) => {
     else if (request.op === "asr") {
       const result = await asr!(request.audio, request.options);
       reply({ id, ok: true, value: { text: (Array.isArray(result) ? result[0] : result)?.text ?? "" } });
+    } else if (request.op === "isolate") {
+      reply({ id, ok: true, value: await isolator!.process(request.pcm) });
+    } else if (request.op === "enroll") {
+      reply({ id, ok: true, value: await isolator!.enroll(request.sample) });
     } else if (request.op === "onnx") {
       reply({ id, ok: true, value: await onnx!(request.data, request.dims) });
     } else {

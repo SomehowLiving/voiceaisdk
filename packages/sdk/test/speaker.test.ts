@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { createSession, memoryTransport, type SessionOptions, type SpeakerModel } from "../src/index.ts";
+import { createSession, memoryTransport, type SessionOptions, type SpeakerModel, type VoiceIsolator } from "../src/index.ts";
 import { concatPcm } from "../src/audio/pcm.ts";
 import { loadModel } from "../src/device/onnx.ts";
 import { speakerFeatures, whisperFeatures } from "../src/device/features.ts";
-import { smartTurn, voiceprint } from "../src/device/index.ts";
+import { isolator, smartTurn, voiceprint } from "../src/device/index.ts";
 import { createProvider } from "../src/provider/index.ts";
 import { mock } from "../src/providers/mock.ts";
 import { MainSpeaker, SpeakerWatch } from "../src/speaker.ts";
@@ -47,6 +47,36 @@ async function follow(me: MainSpeaker, pcm: Int16Array, afterOther = false) {
   return changes;
 }
 
+/** Removes every other voice once it knows the caller, by pitch. `fail`: breaks after that many pieces. */
+function byPitchIsolator(fail = Infinity) {
+  const samples: (Int16Array | undefined)[] = [];
+  let closed = 0;
+  const model: VoiceIsolator = {
+    open: async () => {
+      let rest: Int16Array = new Int16Array(0);
+      return {
+        async enroll(sample) {
+          samples.push(sample);
+        },
+        async process(pcm) {
+          if (--fail < 0) throw new Error("out of memory");
+          const all = concatPcm([rest, pcm]);
+          const whole = all.length - (all.length % 640);
+          rest = all.slice(whole);
+          const out = all.slice(0, whole);
+          for (let i = 0; samples.at(-1) && i < whole; i += 640) {
+            const [alike] = await byPitch.embed(out.subarray(i, i + 640));
+            if (alike < 0.5) out.fill(0, i, i + 640);
+          }
+          return out;
+        },
+        close: () => void closed++,
+      };
+    },
+  };
+  return { model, samples, closed: () => closed };
+}
+
 describe("telling voices apart", () => {
   test("the first clear voice is the caller, and others are not", async () => {
     const me = new MainSpeaker({ model: byPitch });
@@ -79,6 +109,23 @@ describe("telling voices apart", () => {
     assert.ok(Math.abs(changes[1][1] - 3100) < 150, `changed at ${changes[1][1]} ms`);
   });
 
+  test("a voice in between is the caller's at first, and not once the caller and somebody else are known", async () => {
+    // Voiceprints given directly, by their angle from the caller's.
+    let angle = 0;
+    const model = { embed: async () => Float32Array.of(Math.cos(angle), Math.sin(angle)) };
+    let me = new MainSpeaker({ model });
+    const judge = (alike: number) => ((angle = Math.acos(alike)), me.judge(voice(CALLER, 1500), context));
+    await judge(1);
+    assert.ok((await judge(0.28)) > 0, "little is known of the caller yet");
+    me = new MainSpeaker({ model });
+    for (let i = 0; i < 12; i++) await judge(1);
+    assert.ok((await judge(0.28)) < 0);
+    assert.ok((await judge(0.4)) > 0);
+    for (let i = 0; i < 6; i++) assert.ok((await judge(0)) < 0);
+    assert.ok((await judge(0.4)) < 0, "more like the other person");
+    assert.ok((await judge(0.95)) > 0);
+  });
+
   test("a new voice is accepted after a long absence, and the first caller stays", async () => {
     const me = new MainSpeaker({ model: byPitch });
     const judge = (hz: number, now: number, agentAt = 0, learn = true) => me.judge(voice(hz, 1500), { learn, now, agentAt });
@@ -91,7 +138,7 @@ describe("telling voices apart", () => {
   });
 });
 
-async function call(options: SessionOptions = {}, stt = mock()) {
+async function call(options: SessionOptions = {}, stt = mock(), greeting?: string) {
   const session = await createSession({ stt, tts: mock() }, { mainSpeaker: { model: byPitch, sample: voice(CALLER, 2000) }, ...options });
   const { transport, caller } = memoryTransport({ playback: "manual" });
   session.connect(transport);
@@ -102,10 +149,11 @@ async function call(options: SessionOptions = {}, stt = mock()) {
   session.on("ignored", (e) => ignored.push(e.reason));
   session.on("transcript", (e) => said.push(e.text));
   session.on("error", (e) => errors.push(e.message));
-  const done = session.converse((text) => {
+  const reply = (text: string) => {
     asked.push(text);
     return "We open at nine and close at six every day. On Sundays we stay closed.";
-  });
+  };
+  const done = session.converse(Object.assign(reply, { greeting }));
   const finish = async () => {
     caller.hangup();
     await done;
@@ -156,6 +204,19 @@ describe("mainSpeaker in a call", () => {
     assert.match(c.asked.join(), /^caller \S+ other 0$/);
     assert.deepEqual(c.ignored, ["speaker"]);
     assert.deepEqual(c.said, c.asked);
+  });
+
+  test("a caller who talks over the greeting is learned from it", async () => {
+    const c = await call({ mainSpeaker: { model: byPitch } }, lengths(), "Hello, and welcome to the restaurant. How can I help you today?");
+    await until(() => c.transport.written() > 16000, 3000, "the greeting");
+    c.caller.listen(16000);
+    await c.speak(concatPcm([voice(CALLER, 2500), silence(1000)]));
+    await until(() => c.asked.length === 1, 3000, "the question");
+    await c.speak(concatPcm([voice(OTHER, 2500), silence(1000)]));
+    await until(() => c.ignored.length === 1, 3000, "the other voice");
+    await c.finish();
+    assert.deepEqual(c.ignored, ["speaker"]);
+    assert.equal(c.asked.length, 1);
   });
 
   test("somebody else does not stop the agent, but the caller does", async () => {
@@ -280,4 +341,117 @@ test("a cached model is downloaded once", async () => {
     server.close();
     await rm(folder, { recursive: true });
   }
+});
+
+describe("an isolator", () => {
+  /** Both at once: the other voice, a little louder, covers the caller. */
+  const both = (ms: number) => {
+    const other = voice(OTHER, ms);
+    return voice(CALLER, ms).map((s, i) => (i > other.length / 2 ? other[i] : s));
+  };
+
+  test("learns the caller's voice from the call, and more of it as they talk", async () => {
+    const remover = byPitchIsolator();
+    const { speak, finish, asked } = await call({ mainSpeaker: { model: byPitch, isolator: remover.model } }, lengths());
+    await tick(5);
+    await speak(concatPcm([voice(CALLER, 5000), silence(1200)]));
+    await until(() => asked.length === 1);
+    assert.ok(remover.samples.length >= 2, `${remover.samples.length} samples`);
+    const sizes = remover.samples.map((s) => s!.length / 16);
+    assert.ok(sizes[0] >= 1500 && sizes.at(-1)! > sizes[0], sizes.join());
+    for (const sample of remover.samples) assert.ok((await byPitch.embed(sample!))[0] > 0.9);
+    await finish();
+    assert.equal(remover.closed(), 1);
+  });
+
+  test("removes somebody else from the caller's own turn", async () => {
+    const remover = byPitchIsolator();
+    const { speak, finish, asked } = await call({ mainSpeaker: { model: byPitch, sample: voice(CALLER, 2000), isolator: remover.model } }, lengths());
+    await tick(5);
+    await speak(concatPcm([silence(200), both(3000), silence(1200)]));
+    await until(() => asked.length === 1);
+    assert.match(asked[0], /^caller 1\.\d other 0$/);
+    await finish();
+  });
+
+  test("a scrap that it leaves of somebody else is not answered", async () => {
+    const remover = byPitchIsolator();
+    // Lets the last half second of them through.
+    const leaky: VoiceIsolator = {
+      async open() {
+        const stream = await remover.model.open();
+        let at = 0;
+        return { ...stream, process: async (pcm) => ((at += pcm.length) > 16000 * 2.5 ? pcm : stream.process(pcm)) };
+      },
+    };
+    const { speak, finish, asked, ignored } = await call({ mainSpeaker: { model: byPitch, sample: voice(CALLER, 2000), isolator: leaky } }, lengths());
+    await tick(5);
+    await speak(concatPcm([silence(200), voice(OTHER, 2800), silence(1200)]));
+    await until(() => ignored.length === 1);
+    assert.deepEqual([asked, ignored], [[], ["speaker"]]);
+    await speak(concatPcm([silence(3000), voice(CALLER, 600), silence(1200)]));
+    await until(() => asked.length === 1);
+    await finish();
+  });
+
+  test("that breaks leaves the call as it was without one", async () => {
+    const remover = byPitchIsolator(20);
+    const { speak, finish, asked, errors, ignored } = await call({ mainSpeaker: { model: byPitch, sample: voice(CALLER, 2000), isolator: remover.model } }, lengths());
+    await tick(5);
+    await speak(concatPcm([silence(200), voice(CALLER, 3000), silence(1200)]));
+    await until(() => asked.length === 1);
+    assert.match(asked[0], /^caller 3 other 0$/);
+    await speak(concatPcm([voice(OTHER, 3000), silence(1200)]));
+    await until(() => ignored.length === 1);
+    assert.deepEqual(errors, ["mainSpeaker.isolator stopped working and is off for the rest of the call: out of memory"]);
+    await finish();
+  });
+
+  test("gives back exactly what the model keeps, 10 ms later", async () => {
+    const heads = { win: 320, hop: 160, window: 12, layers: 1, heads: 2, head_dim: 4, rope_base: 10000, null: [0, 0], states: [{ name: "s", shape: [1, 2] }] };
+    const frames: number[] = [];
+    class Tensor {
+      readonly data: Float32Array;
+      readonly dims: number[];
+      constructor(_type: string, data: Float32Array, dims: number[]) {
+        this.data = data;
+        this.dims = dims;
+      }
+    }
+    const names = ["yre", "yim", "k", "v", "s_out"];
+    const ort = {
+      Tensor,
+      InferenceSession: {
+        create: async () => ({
+          inputNames: [],
+          outputNames: names,
+          async run(feeds: Record<string, Tensor>) {
+            const count = feeds.re.dims[1];
+            frames.push(count);
+            const kept = { data: new Float32Array(count * 8) };
+            return { yre: feeds.re, yim: feeds.im, k: kept, v: kept, s_out: feeds.s };
+          },
+        }),
+      },
+    };
+    const folder = await mkdtemp(join(tmpdir(), "isolator-"));
+    try {
+      await writeFile(join(folder, "config.json"), JSON.stringify(heads));
+      for (const name of ["step.onnx", "enroll.onnx"]) await writeFile(join(folder, name), "");
+      const stream = await isolator({ model: folder, load: async () => ort as never }).open();
+      const input = Int16Array.from({ length: 16000 }, (_, i) => 9000 * Math.sin(i / 7) + 5000 * Math.sin(i / 2.3));
+      const parts: Int16Array[] = [];
+      for (let i = 0; i < input.length; i += 1000) parts.push(await stream.process(input.subarray(i, i + 1000)));
+      const out = concatPcm(parts);
+      assert.ok(out.length >= input.length - 640);
+      for (let i = 160; i < out.length; i++) assert.ok(Math.abs(out[i] - input[i - 160]) <= 1, `sample ${i}: ${out[i]} instead of ${input[i - 160]}`);
+      assert.ok(Math.max(...frames) <= 8);
+    } finally {
+      await rm(folder, { recursive: true });
+    }
+  });
+
+  test("must be a model", async () => {
+    await assert.rejects(createSession(mock(), { mainSpeaker: { model: byPitch, isolator: {} as VoiceIsolator } }), /mainSpeaker.isolator needs a model/);
+  });
 });

@@ -37,6 +37,8 @@ export type {
   Capabilities,
   Encoding,
   EndOfTurnModel,
+  VoiceIsolator,
+  VoiceIsolatorStream,
   Placement,
   PlacementEvent,
   Provider,

@@ -18,15 +18,17 @@ const SILENT_PEAK = 30;
 const SILENT_AFTER_S = 6;
 
 /** What the page itself says. */
-const LINES: Record<Language, { ask: string; repeat: string; unreachable: string; said: string }> = {
+const LINES: Record<Language, { ask: string; learn: string; repeat: string; unreachable: string; said: string }> = {
   en: {
     ask: "Hi, I'm listening. Ask me anything.",
+    learn: "Hi. To learn your voice, I need a sentence or two. What did you do today?",
     repeat: "Hi, I'm listening. I'll repeat what you say.",
     unreachable: "I can't reach the language model, so I'll repeat what you say. ",
     said: "You said: ",
   },
   hi: {
     ask: "नमस्ते, मैं सुन रही हूँ। आप कुछ भी पूछ सकते हैं।",
+    learn: "नमस्ते। आपकी आवाज़ पहचानने के लिए मुझे एक-दो वाक्य चाहिए। आज आपने क्या-क्या किया?",
     repeat: "नमस्ते, मैं सुन रही हूँ। आप जो कहेंगे, मैं वही दोहराऊँगी।",
     unreachable: "मैं भाषा मॉडल तक नहीं पहुँच पा रही हूँ, इसलिए आपकी बात दोहराऊँगी। ",
     said: "आपने कहा: ",
@@ -119,7 +121,7 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
           break;
         }
       }
-      if (onlyMe) loading.push(voices!.model.preload!());
+      if (onlyMe) loading.push(voices!.model.preload!(), voices!.isolator!.preload!());
       if (loading.length) {
         tell({ type: "status", text: "Loading the models" });
         await Promise.all(loading);
@@ -169,9 +171,10 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
         yield write(`${say.said}${text}`);
       }
 
-      const greeting = brain ? say.ask : say.repeat;
+      // A voice learned from more than a few words is recognized more reliably.
+      const greeting = onlyMe ? say.learn : brain ? say.ask : say.repeat;
       session.connect(audio);
-      tell({ type: "ready", stages: session.placement, silenceMs: SILENCE_MS });
+      tell({ type: "ready", stages: session.placement, silenceMs: SILENCE_MS, onlyMe });
       tell({ type: "reply", text: greeting, first: true });
       await session.converse(Object.assign(reply, { greeting }));
     } catch (error) {

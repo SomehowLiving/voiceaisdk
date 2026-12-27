@@ -5,6 +5,7 @@ import { kokoro } from "./kokoro.ts";
 import { probe } from "./runtime.ts";
 import { silero } from "./silero.ts";
 import { moonshine, whisper } from "./transformers.ts";
+import { isolator } from "./isolator.ts";
 import { smartTurn, voiceprint } from "./voiceprint.ts";
 
 /** The level-based detector as a provider, for use as the last entry in a `vad` fallback list. */
@@ -24,9 +25,10 @@ function energy(options: EnergyVadOptions = {}): Provider {
  * });
  * ```
  */
-export const device = { silero, whisper, moonshine, kokoro, energy, voiceprint, smartTurn, probe };
+export const device = { silero, whisper, moonshine, kokoro, energy, voiceprint, smartTurn, isolator, probe };
 
-export { energy, kokoro, moonshine, probe, silero, smartTurn, voiceprint, whisper };
+export { energy, isolator, kokoro, moonshine, probe, silero, smartTurn, voiceprint, whisper };
+export { ISOLATOR_MODEL_URL } from "./isolator.ts";
 export { SMART_TURN_MODEL_URL, VOICEPRINT_MODEL_URL } from "./voiceprint.ts";
 export type { OnnxModelOptions } from "./onnx.ts";
 export { SILERO_MODEL_URL, type OrtModule, type OrtSession, type OrtTensor, type SileroOptions } from "./silero.ts";

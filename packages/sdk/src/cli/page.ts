@@ -34,7 +34,7 @@ export const page = `<!doctype html>
           <legend><label class="plain" for="microphone">Microphone</label></legend>
           <select id="microphone"></select>
         </fieldset>
-        <fieldset class="wide">
+        <fieldset class="wide" id="hearing">
           <legend>Who it hears</legend>
           <label><input type="radio" name="hears" value="everyone" checked /><span><b>Everyone</b><small>Whoever talks gets an answer</small></span></label>
           <label><input type="radio" name="hears" value="me" /><span><b>Only me</b><small id="me-note">Learns your voice from your first sentence, and ignores other people</small></span></label>

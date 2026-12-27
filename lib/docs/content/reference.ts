@@ -20,7 +20,7 @@ const session: DocPage = {
         ["`encoding`", "`\"pcm16\" | \"mulaw\"`", "`\"pcm16\"`"],
         ["`vad`", "`{ silenceMs?, minSpeechMs?, threshold?, unfinishedMs? }` or `false`", "`700`, `200`, `0.5`, `1500`"],
         ["`interruptions`", "`true`, `false` or `\"immediate\"`", "`true`"],
-        ["`mainSpeaker`", "`{ model, sample?, threshold?, acceptAfterMs? }`", "Off. [Listens to one person](/docs/guides/main-speaker) only"],
+        ["`mainSpeaker`", "`{ model, isolator?, sample?, threshold?, acceptAfterMs? }`", "Off. [Listens to one person](/docs/guides/main-speaker) only"],
         ["`endOfTurn`", "A model, such as `device.smartTurn()`", "Off. [Hears whether the caller has finished](/docs/guides/main-speaker)"],
         ["`timeoutMs`, `idleTimeoutMs`", "`number`", "No limit"],
         ["`metadata`", "`Record<string, string>`", "`{}`"],
