@@ -63,6 +63,22 @@ export interface ProviderTranscript {
   language?: string;
 }
 
+/** Turns a voice into numbers that are alike for the same person. See `device.voiceprint()`. */
+export interface SpeakerModel {
+  /** `pcm` is 16 kHz mono, at least a second of speech. */
+  embed(pcm: Int16Array): Promise<Float32Array>;
+  /** Gets the model ready before the caller talks. */
+  preload?(): Promise<void>;
+}
+
+/** Judges from the sound of a turn whether the caller has finished. See `device.smartTurn()`. */
+export interface EndOfTurnModel {
+  /** The probability (0 to 1) that the turn is complete. `pcm` is the turn so far, 16 kHz mono, ending in a pause. */
+  finished(pcm: Int16Array): Promise<number>;
+  /** Gets the model ready before the caller talks. */
+  preload?(): Promise<void>;
+}
+
 /** A voice activity detector. `process` returns the probability (0 to 1) that a frame holds speech. */
 export interface VadModel {
   readonly sampleRate: number;

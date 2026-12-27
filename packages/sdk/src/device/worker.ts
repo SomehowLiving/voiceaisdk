@@ -7,6 +7,8 @@
  */
 import { createRequire } from "node:module";
 import type { KokoroEngine, KokoroModule } from "./kokoro.ts";
+import type { OnnxRun } from "./onnx.ts";
+import type { OrtModule } from "./silero.ts";
 import type { AsrPipeline, TransformersModule } from "./transformers.ts";
 import type { WorkerReply, WorkerRequest, WorkerSpec } from "./worker-host.ts";
 
@@ -14,6 +16,7 @@ const reply = (message: WorkerReply) => process.send!(message);
 
 let asr: AsrPipeline | undefined;
 let tts: KokoroEngine | undefined;
+let onnx: OnnxRun | undefined;
 
 /** kokoro-js reads the cache folder from its own copy of Transformers.js, which must be the one configured here. */
 function sharesTransformers(): boolean {
@@ -23,6 +26,18 @@ function sharesTransformers(): boolean {
 }
 
 async function load(spec: WorkerSpec): Promise<unknown> {
+  if (spec.kind === "onnx") {
+    let ort: OrtModule;
+    try {
+      const module = (await import(spec.modules?.onnx ?? "onnxruntime-node")) as OrtModule & { default?: OrtModule };
+      ort = module.InferenceSession ? module : module.default!;
+    } catch (cause) {
+      throw Object.assign(cause as Error, { missing: true });
+    }
+    const { createRun } = await import("./onnx.ts");
+    onnx = await createRun(ort, spec.bytes!, spec.device.split(","));
+    return undefined;
+  }
   let transformers: TransformersModule | undefined;
   let kokoro: KokoroModule | undefined;
   try {
@@ -60,6 +75,8 @@ process.on("message", async (request: WorkerRequest) => {
     else if (request.op === "asr") {
       const result = await asr!(request.audio, request.options);
       reply({ id, ok: true, value: { text: (Array.isArray(result) ? result[0] : result)?.text ?? "" } });
+    } else if (request.op === "onnx") {
+      reply({ id, ok: true, value: await onnx!(request.data, request.dims) });
     } else {
       const { audio, sampling_rate } = await tts!.generate(request.text, request.options);
       reply({ id, ok: true, value: { audio, sampling_rate } });

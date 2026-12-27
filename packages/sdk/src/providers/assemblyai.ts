@@ -14,6 +14,13 @@ export interface AssemblyAIOptions extends CloudOptions {
   keyterms?: string[];
   /** Silence in ms after which an utterance always ends in `listen`. AssemblyAI ends finished sentences sooner. Default 1280. */
   endpointingMs?: number;
+  /**
+   * Follow the main speaker in `listen`, and leave out other voices and noise. `"near-field"` suits headsets
+   * and phones, `"far-field"` laptops and rooms. Off by default.
+   */
+  voiceFocus?: "near-field" | "far-field";
+  /** How hard `voiceFocus` suppresses everything else, from 0 to 1. Default 0.5, which lets clear voices through. */
+  voiceFocusThreshold?: number;
   /** Where your audio is processed. Default `"us"` for speech, and the nearest region for transcription. */
   region?: "us" | "eu";
 }
@@ -86,6 +93,10 @@ export function assemblyai(options: AssemblyAIOptions = {}): Provider {
       if (ctx.language) params.set("language_codes", JSON.stringify([baseLanguage(ctx.language)]));
       if (options.keyterms?.length) params.set("keyterms_prompt", JSON.stringify(options.keyterms));
       if (options.endpointingMs !== undefined) params.set("max_turn_silence", String(options.endpointingMs));
+      if (options.voiceFocus) {
+        params.set("voice_focus", options.voiceFocus);
+        if (options.voiceFocusThreshold !== undefined) params.set("voice_focus_threshold", String(options.voiceFocusThreshold));
+      }
       return client.stream<AssemblyAIMessage>(audio, ctx, {
         url: `wss://streaming${zone}.assemblyai.com/v3/ws?${params}`,
         probe: "https://api.assemblyai.com/v2/transcript?limit=1",

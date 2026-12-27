@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import { auto, type AutoInput } from "../auto.ts";
 import { device } from "../device/index.ts";
+import { modelAvailable } from "../device/runtime.ts";
 import { CLOUD } from "../providers/all.ts";
+import type { MainSpeakerOptions } from "../speaker.ts";
 import type { Provider } from "../types.ts";
 import type { Choice, Language, Setup } from "./messages.ts";
 
@@ -29,6 +31,11 @@ export function providers(): AutoInput {
   return auto({ timeoutMs: PATIENCE_MS, ...(cacheDir ? { cacheDir } : {}), ...(cacheDir && existsSync(silero) ? { providers: [device.silero({ model: silero })] } : {}) });
 }
 
+/** What it takes to listen to one person only. */
+export function mainSpeaker(): MainSpeakerOptions {
+  return { model: device.voiceprint({ cacheDir: process.env.VOICE_MODELS_DIR }) };
+}
+
 export async function ready(provider: Provider): Promise<true | string> {
   try {
     return (await provider.available?.()) ?? true;
@@ -44,5 +51,5 @@ export async function describe(input: AutoInput): Promise<Setup> {
     en: await choices(input.pipeline({ language: "en" })[stage]),
     hi: await choices(input.pipeline({ language: "hi" })[stage]),
   });
-  return { listen: await both("stt"), speak: await both("tts"), model: answerModel() };
+  return { listen: await both("stt"), speak: await both("tts"), model: answerModel(), onlyMe: modelAvailable(true, "onnxruntime-node") };
 }

@@ -267,6 +267,8 @@ const assemblyai: DocPage = {
         ["`voice`", "Follows `language`", "Voice id when neither the session nor `speak` sets one."],
         ["`keyterms`", "–", "Up to 100 names or terms to listen for."],
         ["`endpointingMs`", "AssemblyAI's own", "Silence after which `listen` always ends an utterance. It ends finished sentences sooner."],
+        ["`voiceFocus`", "Off", "Follow the main speaker in `listen` and conversations, and leave out other voices and noise. `near-field` suits headsets and phones, `far-field` laptops and rooms."],
+        ["`voiceFocusThreshold`", "`0.5`", "How hard `voiceFocus` suppresses everything else, from 0 to 1."],
         ["`region`", "–", "`us` or `eu`, to choose where audio is processed."],
         ["`timeoutMs`", "`10000`", "How long AssemblyAI may go without answering before the call fails with `timeout`. `transcribe` gets the length of its audio on top."],
       ],
@@ -274,6 +276,7 @@ const assemblyai: DocPage = {
     h2("Good to know"),
     ul(
       "Clips must be between 80 ms and 20 minutes long.",
+      "**`voiceFocus` helps with a second voice, but does not remove it reliably.** In a small test with generated voices, `near-field` at `0.9` left out someone 10 dB quieter than the caller in one mix, and let two stray words through when they were 5 dB quieter. It does not remember who the caller is, so someone else who talks while the caller is silent is still heard.",
       "Estonian, Galician, Marathi, Norwegian Nynorsk, Persian, Xhosa and Zulu can be transcribed but not spoken.",
       "`speed` is refused with `unsupported`, and `listVoices` is not available.",
       "**Keep it on your server.** The adapter only takes your real key, so a page should connect to your server [over a WebSocket](/docs/integrations/websocket).",

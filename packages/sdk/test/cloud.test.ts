@@ -288,6 +288,18 @@ describe("assemblyai()", () => {
     assert.equal(opened[0].socket.closedWith, 1000);
   });
 
+  test("listen asks to follow the main speaker only when told to", async () => {
+    for (const voiceFocus of [undefined, "far-field"] as const) {
+      const { opened, done, send } = listening((options) => assemblyai({ ...options, voiceFocus, voiceFocusThreshold: 0.9 }), once(tone(100)), { language: "en" });
+      await until(() => opened.length === 1);
+      assert.equal(opened[0].url.searchParams.get("voice_focus"), voiceFocus ?? null);
+      assert.equal(opened[0].url.searchParams.get("voice_focus_threshold"), voiceFocus ? "0.9" : null);
+      send({ type: "Begin" });
+      send({ type: "Termination" });
+      await done;
+    }
+  });
+
   test("speak names the language, and refuses the ones it only understands", async () => {
     const { fn, json } = fakeFetch(speech);
     const provider = assemblyai({ apiKey: "k", fetch: fn });

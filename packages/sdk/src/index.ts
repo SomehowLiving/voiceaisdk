@@ -27,6 +27,7 @@ export {
   type TurnReply,
   type VadOptions,
 } from "./session.ts";
+export type { MainSpeakerOptions } from "./speaker.ts";
 export { Speech, type SpeakResult, type SpeechChunk, type SpeechFormat } from "./speech.ts";
 export { VoiceError, type VoiceErrorCode } from "./errors.ts";
 export { memoryTransport, PlaybackClock, type MemoryCaller, type MemoryTransportOptions, type Transport } from "./transport.ts";
@@ -35,9 +36,11 @@ export type { StageInput } from "./placement.ts";
 export type {
   Capabilities,
   Encoding,
+  EndOfTurnModel,
   Placement,
   PlacementEvent,
   Provider,
+  SpeakerModel,
   StageName,
   TranscriptEvent,
   VadModel,

@@ -1,23 +1,27 @@
 import type { ChildProcess } from "node:child_process";
 import { VoiceError } from "../errors.ts";
 import type { KokoroEngine } from "./kokoro.ts";
+import type { OnnxRun } from "./onnx.ts";
 import { importPeer } from "./runtime.ts";
 import type { AsrPipeline } from "./transformers.ts";
 
 export interface WorkerSpec {
-  kind: "asr" | "tts";
+  kind: "asr" | "tts" | "onnx";
   model: string;
   device: string;
+  /** The model itself, for `onnx`. */
+  bytes?: Uint8Array;
   dtype?: unknown;
   cacheDir?: string;
   progress: boolean;
   /** Module specifiers to load instead of the real packages, for the SDK's own tests. */
-  modules?: { transformers?: string; kokoro?: string };
+  modules?: { transformers?: string; kokoro?: string; onnx?: string };
 }
 
 type Operation =
   | { op: "load"; spec: WorkerSpec }
   | { op: "asr"; audio: Float32Array; options?: Record<string, unknown> }
+  | { op: "onnx"; data: Float32Array; dims: number[] }
   | { op: "tts"; text: string; options?: { voice?: string; speed?: number } };
 
 export type WorkerRequest = { id: number } & Operation;
@@ -125,6 +129,16 @@ class ModelWorker implements Isolated {
 }
 
 type Spec = Omit<WorkerSpec, "kind" | "progress">;
+
+/** An ONNX model with one input and one output in its own process. */
+export async function isolatedOnnx(name: string, bytes: Uint8Array, providers: string[], modules?: WorkerSpec["modules"]): Promise<{ run: OnnxRun } & Isolated> {
+  const { worker } = await ModelWorker.start(name, { kind: "onnx", model: name, bytes, device: providers.join(), progress: false, modules }, "onnxruntime-node");
+  return {
+    run: async (data, dims) => (await worker.call({ op: "onnx", data, dims })) as Float32Array,
+    alive: () => worker.alive(),
+    dispose: () => worker.dispose(),
+  };
+}
 
 /** A Transformers.js speech recognition pipeline in its own process. */
 export async function isolatedPipeline(name: string, spec: Spec, onProgress?: (progress: unknown) => void): Promise<AsrPipeline & Isolated> {

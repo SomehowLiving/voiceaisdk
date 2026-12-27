@@ -9,7 +9,7 @@ import type { Provider } from "../types.ts";
 import type { SocketLike } from "../util/socket.ts";
 import type { Language, ServerMessage } from "./messages.ts";
 import { page, style } from "./page.ts";
-import { answerModel, describe, PATIENCE_MS, providers, ready, titleOf } from "./setup.ts";
+import { answerModel, describe, mainSpeaker, PATIENCE_MS, providers, ready, titleOf } from "./setup.ts";
 import { acceptWebSocket } from "./socket.ts";
 
 const SILENCE_MS = 700;
@@ -44,6 +44,7 @@ interface Wishes {
   listen: string;
   speak: string;
   answers: "model" | "repeat";
+  onlyMe: boolean;
 }
 
 function reason(error: unknown): string {
@@ -55,6 +56,8 @@ function reason(error: unknown): string {
 export async function startTalk({ port = 4010, log = console.log as (line: string) => void } = {}): Promise<{ url: string; server: Server }> {
   const input = providers();
   const model = answerModel();
+  // Shared by all calls, so the model is only loaded once. Every call learns its own caller.
+  let voices: ReturnType<typeof mainSpeaker> | undefined;
   const sdk = new URL("../", import.meta.url);
   let calls = 0;
 
@@ -70,13 +73,14 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
     return { vad, stt: only(stt, listen), tts: only(tts, speak) };
   }
 
-  async function talk(socket: SocketLike, { language, listen, speak, answers }: Wishes) {
+  async function talk(socket: SocketLike, { language, listen, speak, answers, onlyMe }: Wishes) {
     const id = ++calls;
     const say = LINES[language];
     const note = (text: string) => log(`${new Date().toLocaleTimeString("en-GB")}  Call ${id}: ${text}`);
     const connection = webSocketAudio(socket);
     let turns = 0;
     let loudest = 0;
+    let others = 0;
     const listening = async function* () {
       let samples = 0;
       for await (const pcm of connection.input) {
@@ -97,11 +101,12 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
       await using session = await createSession(pipeline, {
         language,
         vad: { silenceMs: SILENCE_MS },
+        ...(onlyMe ? { mainSpeaker: (voices ??= mainSpeaker()) } : {}),
         idleTimeoutMs: 2 * 60_000,
         timeoutMs: 15 * 60_000,
       });
       const { stt, tts } = session.placement;
-      note(`started in ${language === "hi" ? "Hindi" : "English"}, ${titleOf(stt!.provider)} listens, ${titleOf(tts!.provider)} speaks, ${answers === "model" ? `${model} answers` : "repeating"}`);
+      note(`started in ${language === "hi" ? "Hindi" : "English"}, ${titleOf(stt!.provider)} listens, ${titleOf(tts!.provider)} speaks, ${answers === "model" ? `${model} answers` : "repeating"}${onlyMe ? ", hearing one person only" : ""}`);
 
       // Load what is needed now, and the backups in the background, so that switching to them is quick.
       const loading: Promise<void>[] = [];
@@ -114,6 +119,7 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
           break;
         }
       }
+      if (onlyMe) loading.push(voices!.model.preload!());
       if (loading.length) {
         tell({ type: "status", text: "Loading the models" });
         await Promise.all(loading);
@@ -123,7 +129,10 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
         if (e.type === "final") turns++;
         tell({ type: "said", text: e.text, final: e.type === "final" });
       });
-      session.on("ignored", (e) => tell({ type: "ignored", ...e }));
+      session.on("ignored", (e) => {
+        if (e.reason === "speaker") others++;
+        tell({ type: "ignored", ...e });
+      });
       session.on("speech.start", () => tell({ type: "speaking" }));
       session.on("speech.end", ({ heard, text, interrupted }) => tell({ type: "spoken", heard, text, interrupted }));
       session.on("metrics", (metrics) => tell({ type: "timing", metrics }));
@@ -172,7 +181,7 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
         tell({ type: "problem", text: reason(error) });
       }
     } finally {
-      note(`ended, ${turns ? `heard you ${turns} time${turns === 1 ? "" : "s"}` : loudest < SILENT_PEAK ? "the microphone was silent" : "there was sound, but no words"}`);
+      note(`ended, ${turns ? `heard you ${turns} time${turns === 1 ? "" : "s"}` : loudest < SILENT_PEAK ? "the microphone was silent" : "there was sound, but no words"}${others ? `, and ignored somebody else ${others} time${others === 1 ? "" : "s"}` : ""}`);
       socket.close(1000);
     }
   }
@@ -207,6 +216,7 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
       language: wish.get("language") === "hi" ? "hi" : "en",
       listen: wish.get("listen") ?? "auto",
       speak: wish.get("speak") ?? "auto",
+      onlyMe: wish.get("hears") === "me",
       answers: wish.get("answers") === "model" && model ? "model" : "repeat",
     });
   });

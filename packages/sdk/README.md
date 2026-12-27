@@ -90,6 +90,19 @@ When the caller talks over a reply, playback stops, the transport's queue is cle
 
 An acknowledgement ("okay", "haan, theek hai") or the agent's own echo does not stop the reply. It is reported as `ignored` instead of `transcript`. `interruptions: "immediate"` stops at any speech instead, which reacts sooner. When the words sound unfinished, the session waits up to `vad.unfinishedMs` (1500) longer. Both work from word lists: English, Hindi and other major Indian languages, Spanish, French, German, Italian, Portuguese and Dutch. A few Chinese and Japanese acknowledgements are covered too.
 
+By default every voice counts as the caller's. Two optional models, run through ONNX Runtime next to your code, change that:
+
+```ts
+import { device } from "voiceai-sdk/device";
+
+const session = await createSession(deepgram(), {
+  mainSpeaker: { model: device.voiceprint({ cacheDir: "./models" }) }, // ignore other people in the room
+  endOfTurn: device.smartTurn({ cacheDir: "./models" }), // hear whether a pause ends the turn
+});
+```
+
+`mainSpeaker` learns the first clear voice of the call and ignores others, reported as `ignored` with the reason `speaker`. Speech shorter than a second is too little to tell and counts as the caller's, unless somebody else was just talking. A reply only stops after about a second of the caller's voice. `voiceprint` is the [WeSpeaker](https://github.com/wenet-e2e/wespeaker) ResNet34-LM model (26 MB, CC BY 4.0, credit its authors) and `smartTurn` is Pipecat's [Smart Turn](https://github.com/pipecat-ai/smart-turn) v3.2 (9 MB, BSD-2-Clause).
+
 Events: `transcript`, `interrupt`, `ignored`, `speech.start`, `speech.end`, `placement`, `metrics` (per-turn transcribe and reply latency), `error`, `close`.
 
 ### Phone calls (Twilio)
@@ -248,6 +261,8 @@ Deepgram, Sarvam, Cartesia, AssemblyAI and the on-device models pass the conform
 
 On 2026-12-27 we ran the turn-taking live at real speed, with Deepgram in English, Sarvam in Hindi, and Groq with Cartesia in English, again with generated callers. "Okay, yeah" and "हाँ, ठीक है" left the reply playing. "My order number is", a pause and "4572" got one answer. The agent's own voice, mixed into the microphone at about a third of its volume, no longer interrupted it. A real interruption stopped the reply 0.6 to 2.1 s after the caller started. When echo and caller overlapped, Deepgram lost some of the caller's words, and once Groq wrote down only the echo, so the caller went unheard. These are one to three calls per case.
 
+The same day we tried `mainSpeaker` and `endOfTurn` with 14 generated voices in English and Hindi. The caller was recognized in 14 of 14 sentences and somebody else ignored in 12 of 14. With a second voice underneath, 10 dB quieter, the whole sentence was kept in 11 of 14 tries, and 5 dB quieter in 9 of 14. In five live calls (two each through Deepgram and Sarvam, one through Groq) the second person was ignored and did not stop a reply, except for one scrap of a sentence, which we then fixed. Smart Turn noticed 20 of 24 unfinished sentences and took 5 of 28 finished ones for unfinished.
+
 Each column is one or two short conversations. Reply times include the 0.7 s of silence that ends a turn, and exclude any LLM. Silero kept 67 of the 73 clips as a single turn and missed none (65 with added noise); the built-in level detector managed 64, and 52 with noise.
 
 Known limits:
@@ -259,9 +274,9 @@ Known limits:
 
 The page now runs from the package itself, and offers every provider. We tested it again in Chrome with recordings: an English call with an interruption, a call where ElevenLabs refused and Kokoro took over, and a Hindi call with Sarvam listening and Cartesia speaking. `auto()` and `agent()` also held short conversations in English and Hindi with a Groq model, including tools and a refused key.
 
-Not yet tested: `agent()` with OpenAI or OpenRouter models, a real microphone beyond one short English call through Deepgram, a real Twilio call, on-device models in a browser, downloading models through `cacheDir` (the test models were fetched beforehand), Deepgram browser tokens, and Cloudflare Workers.
+Not yet tested: `mainSpeaker` and `endOfTurn` with real people, `agent()` with OpenAI or OpenRouter models, a real microphone beyond one short English call through Deepgram, a real Twilio call, on-device models in a browser, downloading models through `cacheDir` (the test models were fetched beforehand), Deepgram browser tokens, and Cloudflare Workers.
 
-Not built yet: packages for the AI SDK, Mastra and OpenAI Agents, an OpenAI Realtime adapter, turn detection from tone of voice or a model, OpenTelemetry export, Google Cloud, Azure, AWS and OpenRouter providers, LiveKit and React Native.
+Not built yet: packages for the AI SDK, Mastra and OpenAI Agents, an OpenAI Realtime adapter, OpenTelemetry export, Google Cloud, Azure, AWS and OpenRouter providers, LiveKit and React Native.
 
 ## Development
 
