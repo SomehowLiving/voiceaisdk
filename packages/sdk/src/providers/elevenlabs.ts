@@ -61,7 +61,7 @@ export function elevenlabs(options: ElevenLabsOptions = {}): Provider {
       form.set("model_id", options.model ?? "scribe_v3");
       // Otherwise laughter and noises appear in the text as "(laughs)".
       form.set("tag_audio_events", "false");
-      if (ctx.language) form.set("language_code", baseLanguage(ctx.language));
+      if (ctx.language && !ctx.languages) form.set("language_code", baseLanguage(ctx.language));
       for (const term of options.keyterms ?? []) form.append("keyterms", term);
       const json = await client.transcribe<ElevenLabsTranscript>(`${base}/v1/speech-to-text`, audio, ctx, form);
       return { text: json.text?.trim() ?? "", words: toWords(json.words), language: json.language_code };
@@ -75,7 +75,10 @@ export function elevenlabs(options: ElevenLabsOptions = {}): Provider {
         vad_silence_threshold_secs: String((options.endpointingMs ?? 300) / 1000),
         include_timestamps: "true",
       });
-      if (ctx.language) params.set("language_code", baseLanguage(ctx.language));
+      if (ctx.languages) {
+        for (const language of ctx.languages) params.append("secondary_languages", baseLanguage(language));
+        params.set("include_language_detection", "true");
+      } else if (ctx.language) params.set("language_code", baseLanguage(ctx.language));
       for (const term of options.keyterms ?? []) params.append("keyterms", term);
       const chunk = (pcm: Int16Array, commit: boolean) =>
         JSON.stringify({ message_type: "input_audio_chunk", audio_base_64: encodeBase64(pcmToBytes(pcm)), commit, sample_rate: ctx.sampleRate });
@@ -96,7 +99,7 @@ export function elevenlabs(options: ElevenLabsOptions = {}): Provider {
             if (text) {
               const startMs = words[0]?.startMs ?? lastEndMs;
               lastEndMs = Math.max(startMs, words.at(-1)?.endMs ?? control.heardMs);
-              control.push({ type: "final", text, startMs, endMs: lastEndMs, words });
+              control.push({ type: "final", text, startMs, endMs: lastEndMs, words, ...(message.language_code ? { language: message.language_code } : {}) });
             }
             if (!control.ended) return;
             // Every commit is answered, also when nothing was said since the one before.
@@ -166,6 +169,7 @@ interface ElevenLabsTranscript {
 interface ElevenLabsMessage {
   message_type?: string;
   text?: string;
+  language_code?: string;
   words?: ElevenLabsWord[] | null;
   error?: string;
 }

@@ -291,6 +291,16 @@ export function cloudClient(name: string, envName: string, options: CloudOptions
   };
 }
 
+/**
+ * The language whose voice speaks. When a call mixes English with another language, the voice of the other one
+ * speaks both, so the agent stays the same person. The other way around, an English voice has a heavy accent.
+ */
+export function voiceLanguage(ctx: { language?: string; languages?: readonly string[] }): string {
+  const language = baseLanguage(ctx.language ?? "en");
+  if (language !== "en") return language;
+  return ctx.languages?.map(baseLanguage).find((other) => other !== "en") ?? language;
+}
+
 /** `"hi"`, `"hi-IN"` and `"HI"` are all `"hi"`. */
 export function baseLanguage(language: string): string {
   return language.toLowerCase().split(/[-_]/)[0];

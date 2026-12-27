@@ -5,7 +5,9 @@ import { errorFromStatus, toVoiceError, VoiceError } from "../errors.ts";
 import { createProvider, pcmChunks, responseBytes } from "../provider/index.ts";
 import type { Provider, ProviderContext, ProviderTranscript, TranscriptEvent, Word } from "../types.ts";
 import { anySignal, AsyncQueue, within } from "../util/async.ts";
+import { pickLanguage } from "../util/languages.ts";
 import { attachSocket, type SocketLike } from "../util/socket.ts";
+import { voiceLanguage } from "./cloud.ts";
 
 export interface SarvamOptions {
   /** Server-side API key. Defaults to `SARVAM_API_KEY`. Sarvam has no short-lived tokens, so never use it in a browser. */
@@ -95,12 +97,21 @@ export function sarvam(options: SarvamOptions = {}): Provider {
     throw errorFromStatus(response.status, NAME, await response.text().catch(() => ""));
   }
 
+  /** Detects the language of the clip when it can be one of several. */
   async function transcribeClip(audio: Int16Array, ctx: ProviderContext): Promise<SarvamTranscript> {
+    if (!ctx.languages) return hearClip(audio, ctx, ctx.language);
+    const heard = await hearClip(audio, ctx, undefined);
+    if (!heard.transcript?.trim() || !heard.language_code || pickLanguage(ctx.languages, heard.language_code)) return heard;
+    // It took the clip for a language that nobody speaks here, such as Marathi instead of Hindi.
+    return hearClip(audio, ctx, ctx.language);
+  }
+
+  async function hearClip(audio: Int16Array, ctx: ProviderContext, language: string | undefined): Promise<SarvamTranscript> {
     const form = new FormData();
     form.set("file", new Blob([encodeWav(audio, ctx.sampleRate) as BlobPart], { type: "audio/wav" }), "audio.wav");
     form.set("model", options.model ?? "saaras:v4");
     form.set("timestamp_granularity", "word");
-    form.set("language_code", ctx.language ? codeFor(ctx.language) : "unknown");
+    form.set("language_code", language ? codeFor(language) : "unknown");
     if (options.keyterms?.length) form.set("keyterms", JSON.stringify(options.keyterms));
     const stop = new AbortController();
     const answer = request("/speech-to-text", {
@@ -121,6 +132,9 @@ export function sarvam(options: SarvamOptions = {}): Provider {
     sampleRates: { input: [16000, 8000], output: [24000, 16000, 8000, 22050] },
     languages: [...Object.keys(VOICES), "or", ...LISTEN_ONLY],
     speaks: [...Object.keys(VOICES), "or"],
+    // Told one language, a live stream writes everything in its script: English becomes "व्हाट इज़ द वेदर". Its own
+    // detection starts out with English for every turn. For whole clips it works.
+    turnMode: ({ languages }) => (languages ? "batch" : "stream"),
     available() {
       if (!apiKey()) return "no SARVAM_API_KEY";
       if (typeof navigator !== "undefined" && (navigator as { onLine?: boolean }).onLine === false) return "offline";
@@ -146,7 +160,7 @@ export function sarvam(options: SarvamOptions = {}): Provider {
     async *listen(audio, ctx): AsyncGenerator<TranscriptEvent> {
       const key = credentials();
       const params = new URLSearchParams({
-        language_code: ctx.language ? codeFor(ctx.language).replace("od-IN", "or-IN") : "auto",
+        language_code: ctx.language && !ctx.languages ? codeFor(ctx.language).replace("od-IN", "or-IN") : "auto",
         model: options.model ?? "saaras:v4",
         stream_type: "fast",
         encoding: "linear16",
@@ -209,6 +223,7 @@ export function sarvam(options: SarvamOptions = {}): Provider {
               startMs,
               endMs: Math.max(startMs, words.at(-1)?.endMs ?? Math.round((message.speech_end_s ?? 0) * 1000)),
               ...(words.length ? { words } : {}),
+              ...(message.language ? { language: message.language } : {}),
             });
           } else if (message.event === "session.end") finish();
           else if (message.event === "error" && message.is_fatal) finish(streamError(message));
@@ -271,7 +286,7 @@ export function sarvam(options: SarvamOptions = {}): Provider {
       if (pace < 0.5 || pace > 2) throw new VoiceError("unsupported", { provider: NAME, message: "speed must be between 0.5 and 2" });
       const model = options.voiceModel ?? VOICE_MODEL;
       // The built-in voices belong to the default model; others pick their own.
-      const speaker = ctx.voice ?? options.voice ?? (model === VOICE_MODEL ? VOICES[language] : undefined);
+      const speaker = ctx.voice ?? options.voice ?? (model === VOICE_MODEL ? VOICES[baseLanguage(voiceLanguage({ ...ctx, language }))] : undefined);
       const stop = new AbortController();
       const answer = request("/text-to-speech/stream", {
         method: "POST",
@@ -351,6 +366,7 @@ interface SarvamTranscript {
 interface SarvamStreamMessage {
   event?: string;
   text?: string;
+  language?: string;
   words?: SarvamWord[];
   speech_start_s?: number;
   speech_end_s?: number;

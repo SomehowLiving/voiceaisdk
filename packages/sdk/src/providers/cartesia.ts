@@ -1,7 +1,7 @@
 import { errorFromStatus, VoiceError } from "../errors.ts";
 import { createProvider } from "../provider/index.ts";
 import type { Provider, Voice, Word } from "../types.ts";
-import { baseLanguage, cloudClient, type CloudOptions } from "./cloud.ts";
+import { baseLanguage, cloudClient, voiceLanguage, type CloudOptions } from "./cloud.ts";
 
 export interface CartesiaOptions extends CloudOptions {
   /** Speech-to-text model for finished clips. Default `"ink-whisper"`, the only one Cartesia offers for them. */
@@ -89,16 +89,17 @@ export function cartesia(options: CartesiaOptions = {}): Provider {
     async transcribe(audio, ctx) {
       const form = new FormData();
       form.set("model", options.model ?? "ink-whisper");
-      if (ctx.language) form.set("language", baseLanguage(ctx.language));
+      if (ctx.language && !ctx.languages) form.set("language", baseLanguage(ctx.language));
       form.append("timestamp_granularities[]", "word");
       const json = await client.transcribe<{ text?: string; language?: string; words?: CartesiaWord[] }>(`${base}/stt`, audio, ctx, form);
       return { text: json.text?.trim() ?? "", words: toWords(json.words), language: json.language ?? undefined };
     },
 
     async *listen(audio, ctx) {
-      const language = ctx.language ? baseLanguage(ctx.language) : undefined;
-      if (language === "hr") throw client.unsupported("Cartesia cannot transcribe Croatian live");
-      const model = options.liveModel ?? (!language || INK_2.includes(language) ? "ink-2" : "ink-preview");
+      const spoken = (ctx.languages ?? (ctx.language ? [ctx.language] : [])).map(baseLanguage);
+      const language = spoken.length === 1 ? spoken[0] : undefined;
+      if (spoken.includes("hr")) throw client.unsupported("Cartesia cannot transcribe Croatian live");
+      const model = options.liveModel ?? (spoken.every((code) => INK_2.includes(code)) ? "ink-2" : "ink-preview");
       const params = new URLSearchParams({ model, encoding: "pcm_s16le", sample_rate: String(ctx.sampleRate), cartesia_version: VERSION });
       // Ink 2 always finds out the language by itself and refuses hints.
       if (language && model !== "ink-2") params.set("language_hint", language);
@@ -135,7 +136,7 @@ export function cartesia(options: CartesiaOptions = {}): Provider {
 
     async *speak(text, ctx) {
       const language = ctx.language ? baseLanguage(ctx.language) : "en";
-      const voice = ctx.voice ?? options.voice ?? VOICES[language];
+      const voice = ctx.voice ?? options.voice ?? VOICES[voiceLanguage(ctx)];
       if (!voice) throw client.unsupported(`Cartesia cannot speak "${ctx.language}"`);
       const speed = ctx.speed ?? 1;
       if (speed < 0.6 || speed > 1.5) throw client.unsupported("speed must be between 0.6 and 1.5");

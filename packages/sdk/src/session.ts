@@ -24,8 +24,9 @@ import type {
 } from "./types.ts";
 import { AsyncQueue, anySignal, isAsyncIterable, makeId, now, raceAbort, sleep } from "./util/async.ts";
 import { Emitter } from "./util/emitter.ts";
+import { isLatin, languageCode, languageOf } from "./util/languages.ts";
 import { heardPrefix, SentenceChunker } from "./util/sentences.ts";
-import { overheard, unfinished, type Overheard } from "./util/turns.ts";
+import { overheard, tellingWords, unfinished, type Overheard } from "./util/turns.ts";
 import { energyVad, SpeechSegmenter } from "./vad.ts";
 
 export interface VadOptions {
@@ -45,7 +46,11 @@ export interface VadOptions {
 export interface SessionOptions {
   /** Your own identifier. `createSession` returns the live session with the same key, if any. */
   key?: string;
-  language?: string;
+  /**
+   * What the caller and the agent speak, such as `"hi"`. With several, such as `["en", "hi"]`, a conversation
+   * follows the caller when they switch, and starts in the first one.
+   */
+  language?: string | readonly string[];
   /** Default voice for speech. Every TTS provider in the session must support voices. */
   voice?: string;
   /** Sample rate of raw audio you pass in and of audio you get back. Default 16000. */
@@ -150,6 +155,8 @@ export interface SessionEvents {
   "speech.start": { id: string; text: string };
   "speech.end": { id: string; interrupted: boolean; heard: string; text: string; durationMs: number };
   error: VoiceError;
+  /** The conversation went over to another of the session's languages. */
+  language: { language: string; from: string };
   close: { reason: CloseReason };
   placement: PlacementEvent;
   metrics: TurnMetrics;
@@ -201,6 +208,8 @@ const ECHO_TAIL_MS = 300;
 const PROBE_LIVE_MS = 1200;
 const PROBE_CLIP_MS = 500;
 
+type Spoken = Pick<ProviderContext, "language" | "languages">;
+
 interface ActiveSpeech {
   id: string;
   controller: AbortController;
@@ -246,7 +255,8 @@ export class Session implements AsyncDisposable {
   readonly metadata: Readonly<Record<string, string>>;
   readonly sampleRate: number;
   readonly encoding: Encoding;
-  readonly language: string | undefined;
+  /** What the session listens to and speaks, from the `language` option. Empty when it was not set. */
+  readonly languages: readonly string[];
   readonly voice: string | undefined;
 
   readonly #stages: Partial<Record<StageName, StageSlot>> = {};
@@ -271,6 +281,9 @@ export class Session implements AsyncDisposable {
   #carry: string | undefined;
   #history: HistoryItem[] = [];
   #turns = 0;
+  #language: string | undefined;
+  /** The caller has said enough to tell their language. */
+  #settled = false;
   #usage = { audioInMs: 0, audioOutMs: 0, characters: 0 };
   #hardTimer: ReturnType<typeof setTimeout> | undefined;
   #idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -282,7 +295,8 @@ export class Session implements AsyncDisposable {
     this.metadata = Object.freeze({ ...options.metadata });
     this.sampleRate = options.sampleRate ?? 16000;
     this.encoding = options.encoding ?? "pcm16";
-    this.language = options.language;
+    this.languages = Object.freeze(typeof options.language === "string" ? [options.language] : [...(options.language ?? [])]);
+    this.#language = this.languages[0];
     this.voice = options.voice;
     this.#vadOptions = options.vad === false ? false : { ...options.vad };
     this.#interruptions = options.interruptions ?? true;
@@ -331,6 +345,11 @@ export class Session implements AsyncDisposable {
 
   get closed(): boolean {
     return this.#state === "closing" || this.#state === "closed";
+  }
+
+  /** The language of the conversation. With several in `languages`, the one spoken last. */
+  get language(): string | undefined {
+    return this.#language;
   }
 
   /** What the session can do with the providers it is using right now. Can change after a fallback. */
@@ -405,7 +424,8 @@ export class Session implements AsyncDisposable {
   async transcribe(audio: AudioInput, options: TranscribeOptions = {}): Promise<TranscribeResult> {
     this.#assertOpen();
     const slot = this.#requireStage("stt");
-    const language = options.language ?? this.language;
+    const spoken = this.#spoken(options.language);
+    const { language } = spoken;
     const fail = (reason: TranscribeResult["reason"], durationMs = 0): TranscribeResult => ({
       ok: false,
       text: "",
@@ -433,7 +453,7 @@ export class Session implements AsyncDisposable {
       const used: { provider?: Provider } = {};
       const result = await slot.run(async (provider) => {
         used.provider = provider;
-        return this.#transcribeWith(provider, clip.pcm, clip.sampleRate, language, signal);
+        return this.#transcribeWith(provider, clip.pcm, clip.sampleRate, spoken, signal);
       }, signal);
       const text = result.text.trim();
       if (!text) return { ...fail("no_speech", durationMs), provider: used.provider?.name };
@@ -441,7 +461,7 @@ export class Session implements AsyncDisposable {
         ok: true,
         text,
         words: result.words ?? [],
-        language: result.language ?? language,
+        language: spoken.languages ? (languageOf(text, spoken.languages, { hint: result.language }) ?? result.language ?? language) : (result.language ?? language),
         durationMs,
         provider: used.provider?.name,
       };
@@ -461,7 +481,7 @@ export class Session implements AsyncDisposable {
     // Aborted when the caller stops iterating, so the input pump and provider stream shut down.
     const stop = new AbortController();
     const signal = anySignal(options.signal, this.#closer.signal, stop.signal);
-    const language = options.language ?? this.language;
+    const spoken = this.#spoken(options.language);
     const decoder = new StreamDecoder({ encoding: this.encoding, sampleRate: this.sampleRate });
 
     // Decoded audio goes to whichever provider is current. What it has not turned into a final transcript yet
@@ -500,8 +520,8 @@ export class Session implements AsyncDisposable {
       for (;;) {
         try {
           const rate = decoder.sampleRate ?? this.sampleRate;
-          for await (const heard of this.#listenWith(provider, target, () => decoder.sampleRate ?? rate, language, signal)) {
-            const event = offsetMs ? shiftEvent(heard, offsetMs) : heard;
+          for await (const heard of this.#listenWith(provider, target, () => decoder.sampleRate ?? rate, spoken, signal)) {
+            const event = this.#withLanguage(offsetMs ? shiftEvent(heard, offsetMs) : heard, spoken);
             if (event.type === "final") {
               unheard = unheard.filter((chunk, i) => (unheard[i + 1]?.startMs ?? positionMs) > event.endMs);
             }
@@ -648,7 +668,8 @@ export class Session implements AsyncDisposable {
       }
       for await (const text of scripted) {
         if (this.closed) break;
-        this.#emitter.emit("transcript", { type: "final", text, startMs: 0, endMs: 0 });
+        this.#follow(text);
+        this.#emitter.emit("transcript", { type: "final", text, startMs: 0, endMs: 0, ...(this.languages.length > 1 ? { language: this.language } : {}) });
         await this.#respond(handler, text, now());
       }
     } finally {
@@ -731,22 +752,68 @@ export class Session implements AsyncDisposable {
     return [...seen];
   }
 
+  // ---------------------------------------------------------------- languages
+
+  /** What a provider should know about the language of a call. */
+  #spoken(only?: string): Spoken {
+    if (only !== undefined || this.languages.length < 2) return { language: only ?? this.language };
+    return { language: this.language, languages: this.languages };
+  }
+
+  #withLanguage(event: TranscriptEvent, { languages, language: current }: Spoken): TranscriptEvent {
+    if (!languages || event.type !== "final") return event;
+    const language = languageOf(event.text, languages, { hint: event.language, current });
+    return language ? { ...event, language } : event;
+  }
+
+  /** Goes over to the language the caller speaks now, once they have said more than "okay" or "thank you" in it. */
+  #follow(text: string, hint?: string): void {
+    if (this.languages.length < 2) return;
+    const words = tellingWords(text);
+    if (!words) return;
+    const language = languageOf(text, this.languages, { hint, current: this.language });
+    if (!language) return;
+    // People drop a few English words into any language, but rarely the other way around.
+    if (language !== this.language && this.#settled && words < (isLatin(language) ? 3 : 2)) return;
+    this.#settled = true;
+    this.#switchTo(language);
+  }
+
+  /**
+   * The voice follows what the agent writes, because the caller may ask for the other language in this one.
+   * Within a reply it never goes back to a Latin language: most voices read a few English words well.
+   */
+  #languageOfReply(text: string, current: string | undefined, first: boolean): string | undefined {
+    if (this.languages.length < 2) return current;
+    const language = languageOf(text, this.languages, { current });
+    if (!language || language === current) return current;
+    return isLatin(language) && !(first && tellingWords(text) >= 3) ? current : language;
+  }
+
+  #switchTo(language: string): void {
+    const from = this.#language;
+    if (!from || from === language) return;
+    this.#language = language;
+    this.#emitter.emit("language", { language, from });
+  }
+
   // ---------------------------------------------------------------- stage plumbing
 
   async #transcribeWith(
     provider: Provider,
     pcm: Int16Array,
     rate: number,
-    language: string | undefined,
+    spoken: Spoken,
     signal: AbortSignal,
   ): Promise<ProviderTranscript> {
     const target = pickRate(provider.sampleRates?.input, rate);
     const audio = resample(pcm, rate, target);
-    const ctx: ProviderContext = { signal, sampleRate: target, encoding: "pcm16", language };
+    const ctx: ProviderContext = { signal, sampleRate: target, encoding: "pcm16", ...spoken };
     if (provider.transcribe) return raceAbort(provider.transcribe(audio, ctx), signal);
     // A provider with only `listen`: stream the clip and join the finals.
     const parts: string[] = [];
     const words: Word[] = [];
+    let language: string | undefined;
     async function* once() {
       yield audio;
     }
@@ -754,9 +821,10 @@ export class Session implements AsyncDisposable {
       if (event.type === "final" && event.text.trim()) {
         parts.push(event.text.trim());
         if (event.words) words.push(...event.words);
+        language ??= event.language;
       }
     }
-    return { text: parts.join(" "), words };
+    return { text: parts.join(" "), words, language };
   }
 
   /** Streams audio into a provider, or segments it at pauses for providers that only transcribe clips. */
@@ -764,7 +832,7 @@ export class Session implements AsyncDisposable {
     provider: Provider,
     source: AsyncIterable<Int16Array>,
     sourceRate: () => number,
-    language: string | undefined,
+    spoken: Spoken,
     signal: AbortSignal,
   ): AsyncGenerator<TranscriptEvent> {
     if (provider.listen) {
@@ -776,7 +844,7 @@ export class Session implements AsyncDisposable {
           yield resampler.process(pcm);
         }
       }
-      yield* provider.listen(converted(), { signal, sampleRate: target, encoding: "pcm16", language });
+      yield* provider.listen(converted(), { signal, sampleRate: target, encoding: "pcm16", ...spoken });
       return;
     }
     const model = await this.#vadModel(signal);
@@ -789,7 +857,7 @@ export class Session implements AsyncDisposable {
     const prerollSamples = msToSamples(400, model.sampleRate);
     const transcribe = async (chunks: Int16Array[], start: number): Promise<TranscriptEvent | undefined> => {
       const pcm = concatPcm(chunks);
-      const result = await this.#transcribeWith(provider, pcm, model.sampleRate, language, signal);
+      const result = await this.#transcribeWith(provider, pcm, model.sampleRate, spoken, signal);
       const text = result.text.trim();
       if (!text) return undefined;
       return {
@@ -798,6 +866,7 @@ export class Session implements AsyncDisposable {
         startMs: samplesToMs(start, model.sampleRate),
         endMs: samplesToMs(start + pcm.length, model.sampleRate),
         ...(result.words?.length ? { words: result.words } : {}),
+        ...(result.language ? { language: result.language } : {}),
       };
     };
     for await (const chunk of source) {
@@ -836,14 +905,20 @@ export class Session implements AsyncDisposable {
 
   async *#synthesize(
     source: string | AsyncIterable<string>,
-    options: { voice?: string; speed?: number; onSentenceDone?: (index: number) => void },
+    options: { voice?: string; speed?: number; onSentenceDone?: (index: number) => void; onLanguage?: (language: string) => void },
     signal: AbortSignal,
   ): AsyncGenerator<SynthChunk> {
     const slot = this.#requireStage("tts");
+    const spoken = this.#spoken();
     let index = 0;
     for await (const segment of segmentText(source, signal)) {
       if (signal.aborted) return;
       this.#usage.characters += segment.length;
+      const language = this.#languageOfReply(segment, spoken.language, index === 0);
+      if (language !== spoken.language) {
+        spoken.language = language;
+        options.onLanguage?.(language!);
+      }
       let provider = slot.current;
       let emitted = false;
       for (;;) {
@@ -854,7 +929,7 @@ export class Session implements AsyncDisposable {
             signal,
             sampleRate: rate,
             encoding: "pcm16",
-            language: this.language,
+            ...spoken,
             voice: options.voice ?? this.voice,
             speed: options.speed,
           });
@@ -921,7 +996,7 @@ export class Session implements AsyncDisposable {
       if (segment) segment.done = true;
     };
     try {
-      for await (const chunk of this.#synthesize(source, { onSentenceDone }, combined)) {
+      for await (const chunk of this.#synthesize(source, { onSentenceDone, onLanguage: (language) => this.#switchTo(language) }, combined)) {
         if (combined.aborted) break;
         const pcm = toTransport.process(chunk.pcm);
         if (!pcm.length) continue;
@@ -1030,7 +1105,7 @@ export class Session implements AsyncDisposable {
     let firstAudioAt: number | undefined;
     let samples = 0;
     const texts: string[] = [];
-    for await (const chunk of this.#synthesize(output, {}, signal)) {
+    for await (const chunk of this.#synthesize(output, { onLanguage: (language) => this.#switchTo(language) }, signal)) {
       texts[chunk.index] = chunk.text;
       samples += chunk.pcm.length;
       if (!started) {
@@ -1114,12 +1189,14 @@ export class Session implements AsyncDisposable {
             return;
           }
           const { text } = result;
+          this.#follow(text, result.language);
           this.#emitter.emit("transcript", {
             type: "final",
             text,
             startMs: 0,
             endMs: Math.round(samplesToMs(finished.samples, rate)),
             ...(result.words?.length ? { words: result.words } : {}),
+            ...(this.languages.length > 1 ? { language: this.language } : {}),
           });
           const merges = () => finished.seq < latest;
           const said = this.#carry ? `${this.#carry} ${text}` : text;
@@ -1336,7 +1413,7 @@ export class Session implements AsyncDisposable {
     }.call(this);
     let queue: Promise<void> = Promise.resolve();
     let over: Overlap | undefined;
-    for await (const event of this.#listenWith(provider, source, () => transport.inputSampleRate, this.language, this.#closer.signal)) {
+    for await (const event of this.#listenWith(provider, source, () => transport.inputSampleRate, this.#spoken(), this.#closer.signal)) {
       const final = event.type === "final";
       let text = event.text.trim();
       if (text) over ??= this.#overlap();
@@ -1349,7 +1426,9 @@ export class Session implements AsyncDisposable {
         }
         text = judged.text;
       }
-      this.#emitter.emit("transcript", text === event.text.trim() ? event : { ...event, text });
+      if (final && text) this.#follow(text, event.language);
+      const language = final && this.languages.length > 1 ? { language: this.language } : {};
+      this.#emitter.emit("transcript", { ...event, ...(text === event.text.trim() ? {} : { text }), ...language });
       if (text && this.#interruptions) this.#cut();
       if (final && text) {
         const endedAt = now();
@@ -1362,12 +1441,12 @@ export class Session implements AsyncDisposable {
 
   /** @internal Used by CallerTurn. */
   _transcribeTurn(slot: StageSlot, pcm: Int16Array, rate: number, signal: AbortSignal): Promise<ProviderTranscript> {
-    return slot.run((provider) => this.#transcribeWith(provider, pcm, rate, this.language, signal), signal);
+    return slot.run((provider) => this.#transcribeWith(provider, pcm, rate, this.#spoken(), signal), signal);
   }
 
   /** @internal Used by CallerTurn. */
   _listenTurn(provider: Provider, audio: AsyncIterable<Int16Array>, rate: number, signal: AbortSignal): AsyncIterable<TranscriptEvent> {
-    return this.#listenWith(provider, audio, () => rate, this.language, signal);
+    return this.#listenWith(provider, audio, () => rate, this.#spoken(), signal);
   }
 
   /** @internal Used by CallerTurn. */
@@ -1450,7 +1529,7 @@ export class Session implements AsyncDisposable {
     if (judged.kind === "speech") {
       this.#release(turn);
       // Word times still cover the whole turn, so they only fit an unshortened text.
-      return judged.text === text ? { ...result, text } : { text: judged.text };
+      return judged.text === text ? { ...result, text } : { text: judged.text, language: result.language };
     }
     // The reply has stopped for this turn already, so silence would leave the caller hanging.
     if (judged.kind === "acknowledgement" && turn.stopped) return { ...result, text };
@@ -1514,7 +1593,7 @@ class CallerTurn {
     this.#chunks.push(...preroll);
     const signal = anySignal(this.#controller.signal, session._closeSignal);
     const provider = slot.current;
-    const streaming = !!provider.listen && (provider.turnMode ?? "stream") === "stream";
+    const streaming = !!provider.listen && (typeof provider.turnMode === "function" ? provider.turnMode({ languages: session.languages.length > 1 ? session.languages : undefined }) : (provider.turnMode ?? "stream")) === "stream";
     if (streaming) {
       this.#queue = new AsyncQueue<Int16Array>();
       for (const chunk of preroll) this.#queue.push(chunk);
@@ -1524,6 +1603,8 @@ class CallerTurn {
         try {
           const parts: string[] = [];
           const words: Word[] = [];
+          let language: string | undefined;
+          let longest = 0;
           for await (const event of session._listenTurn(provider, this.#queue, rate, signal)) {
             if (event.type === "partial") {
               this.#words ||= !!event.text.trim();
@@ -1536,10 +1617,14 @@ class CallerTurn {
               // Some providers finish a phrase without a partial first. A caller who goes on talking still stops the reply.
               if (this.held && !this.#done) session._probed(this, parts.join(" "));
               if (event.words) words.push(...event.words);
+              if (event.language && event.text.length > longest) {
+                language = event.language;
+                longest = event.text.length;
+              }
             }
           }
           // The live transcript also has the words of whoever talked after the caller.
-          if (!this.#kept) return { text: parts.join(" "), words };
+          if (!this.#kept) return { text: parts.join(" "), words, language };
         } catch (error) {
           if (signal.aborted) throw error;
           // Kept audio is transcribed again anyway.
@@ -1768,11 +1853,20 @@ function validateOptions(options: SessionOptions, stages: Partial<Record<StageNa
       throw new VoiceError("unsupported", { provider: without[0].name, message: "This provider does not let you choose a voice" });
     }
   }
-  if (options.language !== undefined) {
+  const languages = typeof options.language === "string" ? [options.language] : options.language;
+  if (languages) {
+    if (!Array.isArray(languages) || !languages.length || languages.some((one) => typeof one !== "string" || !one)) {
+      throw new VoiceError("unsupported", { message: 'language needs a code such as "en", or a list such as ["en", "hi"]' });
+    }
+    if (new Set(languages.map(languageCode)).size < languages.length) {
+      throw new VoiceError("unsupported", { message: `language lists the same language twice: ${languages.join(", ")}` });
+    }
     for (const slot of [stages.stt, stages.tts]) {
       for (const p of slot?.candidates ?? []) {
-        if (p.languages && !p.languages.some((l) => languageMatches(l, options.language!))) {
-          throw new VoiceError("unsupported", { provider: p.name, message: `Language "${options.language}" is not supported` });
+        for (const language of languages) {
+          if (p.languages && !p.languages.some((l) => languageMatches(l, language))) {
+            throw new VoiceError("unsupported", { provider: p.name, message: `Language "${language}" is not supported` });
+          }
         }
       }
     }

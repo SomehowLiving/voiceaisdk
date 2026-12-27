@@ -22,11 +22,11 @@ export interface AutoOptions {
   cacheDir?: string;
 }
 
-/** Picks providers once the session's language is known. Pass it to `createSession`. */
+/** Picks providers once the session's language or languages are known. Pass it to `createSession`. */
 export interface AutoInput {
   readonly name: "auto";
   /** The providers it would try, in order. The session uses the first one that is available. */
-  pipeline(options?: { language?: string }): { vad: Provider[]; stt: Provider[]; tts: Provider[] };
+  pipeline(options?: { language?: string | readonly string[] }): { vad: Provider[]; stt: Provider[]; tts: Provider[] };
 }
 
 /**
@@ -59,20 +59,22 @@ export function auto(options: AutoOptions = {}): AutoInput {
   return {
     name: "auto",
     pipeline({ language = "en" } = {}) {
+      // One provider has to know all of them, because the caller may switch at any moment.
+      const languages = typeof language === "string" ? [language] : language;
       const candidates = everything();
-      const pick = (stage: StageName) => candidates.filter((provider) => implementsStage(provider, stage) && knows(provider, stage, language));
+      const pick = (stage: StageName) => candidates.filter((provider) => implementsStage(provider, stage) && languages.every((one) => knows(provider, stage, one)));
       const rank = (provider: Provider) => {
         if (own.includes(provider)) return 0;
         if (provider.placement !== "cloud") return 4;
         // Sarvam is made for Indian languages, and only comes first for those.
-        if (provider.name === "sarvam") return baseLanguage(language) === "en" ? 3 : 1;
+        if (provider.name === "sarvam") return languages.every((one) => baseLanguage(one) === "en") ? 3 : 1;
         // One provider that hears and speaks the language is better than half of one.
-        return implementsStage(provider, "stt") && implementsStage(provider, "tts") && knows(provider, "tts", language) ? 2 : 3;
+        return implementsStage(provider, "stt") && implementsStage(provider, "tts") && languages.every((one) => knows(provider, "tts", one)) ? 2 : 3;
       };
       const ordered = (stage: StageName) => pick(stage).sort((a, b) => rank(a) - rank(b));
       const [stt, tts] = [ordered("stt"), ordered("tts")];
       for (const [list, job] of [[stt, "understands"], [tts, "speaks"]] as const) {
-        if (!list.length) throw new VoiceError("unsupported", { message: `auto() knows no ${prefer === "private" ? "model for this machine" : "provider"} that ${job} "${language}"` });
+        if (!list.length) throw new VoiceError("unsupported", { message: `auto() knows no ${prefer === "private" ? "model for this machine" : "provider"} that ${job} ${languages.map((one) => `"${one}"`).join(" and ")}` });
       }
       return { vad: [...pick("vad"), device.energy()], stt, tts };
     },

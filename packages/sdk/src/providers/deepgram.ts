@@ -4,6 +4,7 @@ import { errorFromStatus, toVoiceError, VoiceError } from "../errors.ts";
 import { createProvider, pcmChunks, responseBytes } from "../provider/index.ts";
 import type { Provider, ProviderContext, TranscriptEvent, Voice, Word } from "../types.ts";
 import { anySignal, AsyncQueue, within } from "../util/async.ts";
+import { languageCode } from "../util/languages.ts";
 import { attachSocket, type SocketLike } from "../util/socket.ts";
 
 export interface DeepgramOptions {
@@ -46,6 +47,11 @@ const VOICES: Record<string, string> = {
   ja: "aura-2-izanami-ja",
   nl: "aura-2-rhea-nl",
 };
+
+/** What Nova-3 can tell apart by itself. It refuses hints for other languages. */
+const MULTI = new Set(
+  "af ar be bn bs bg ca zh hr cs da nl en et fi fr gl de el gu he hi hu id it ja kn ko lv lt mk ms mr no fa pl pt ro ru sr sk sl es sv tl ta te th tr uk vi xh zu".split(" "),
+);
 
 /** Deepgram speech-to-text (REST and streaming) and Aura text-to-speech, over Deepgram's own HTTP and WebSocket APIs. */
 export function deepgram(options: DeepgramOptions = {}): Provider {
@@ -95,7 +101,11 @@ export function deepgram(options: DeepgramOptions = {}): Provider {
       punctuate: "true",
       ...extra,
     });
-    if (ctx.language) params.set("language", ctx.language);
+    const model = options.model ?? "nova-3";
+    if (ctx.languages && (!model.startsWith("nova-3") || ctx.languages.every((language) => MULTI.has(languageCode(language))))) {
+      params.set("language", "multi");
+      if (model.startsWith("nova-3")) for (const language of ctx.languages) params.append("language_hint", languageCode(language));
+    } else if (ctx.language) params.set("language", ctx.language);
     if (options.diarize) params.set("diarize", "true");
     return params.toString();
   }
@@ -143,7 +153,7 @@ export function deepgram(options: DeepgramOptions = {}): Provider {
       return {
         text: alternative?.transcript ?? "",
         words: toWords(alternative?.words, 0),
-        language: channel?.detected_language,
+        language: channel?.detected_language ?? alternative?.languages?.[0],
       };
     },
 
@@ -164,7 +174,7 @@ export function deepgram(options: DeepgramOptions = {}): Provider {
       const events = new AsyncQueue<TranscriptEvent>();
       let opened = false;
       let finished = false;
-      let pieces: { text: string; startMs: number; endMs: number; words: Word[] }[] = [];
+      let pieces: { text: string; startMs: number; endMs: number; words: Word[]; language?: string }[] = [];
 
       const flush = () => {
         const text = pieces.map((p) => p.text).join(" ").trim();
@@ -176,6 +186,7 @@ export function deepgram(options: DeepgramOptions = {}): Provider {
             endMs: pieces[pieces.length - 1].endMs,
             words: pieces.flatMap((p) => p.words),
             ...speakerOf(pieces.flatMap((p) => p.words)),
+            ...languageOfMost(pieces),
           });
         }
         pieces = [];
@@ -223,7 +234,7 @@ export function deepgram(options: DeepgramOptions = {}): Provider {
             const startMs = Math.round((message.start ?? 0) * 1000);
             const endMs = Math.round(((message.start ?? 0) + (message.duration ?? 0)) * 1000);
             if (message.is_final) {
-              if (text) pieces.push({ text, startMs, endMs, words: toWords(alternative?.words, 0) });
+              if (text) pieces.push({ text, startMs, endMs, words: toWords(alternative?.words, 0), language: alternative?.languages?.[0] });
               if (message.speech_final) flush();
               else if (text) events.push({ type: "partial", text: pieces.map((p) => p.text).join(" "), startMs: pieces[0].startMs, endMs });
             } else if (text) {
@@ -372,6 +383,11 @@ function toWords(words: DeepgramWord[] | undefined, offsetMs: number): Word[] {
   }));
 }
 
+function languageOfMost(pieces: { language?: string; words: Word[] }[]): { language?: string } {
+  const [most] = pieces.filter((p) => p.language).sort((a, b) => b.words.length - a.words.length);
+  return most ? { language: most.language } : {};
+}
+
 function speakerOf(words: Word[]): { speaker?: number } {
   const counts = new Map<number, number>();
   for (const w of words) if (w.speaker !== undefined) counts.set(w.speaker, (counts.get(w.speaker) ?? 0) + 1);
@@ -390,7 +406,7 @@ interface DeepgramWord {
 
 interface DeepgramPrerecorded {
   results?: {
-    channels?: { detected_language?: string; alternatives?: { transcript?: string; words?: DeepgramWord[] }[] }[];
+    channels?: { detected_language?: string; alternatives?: { transcript?: string; languages?: string[]; words?: DeepgramWord[] }[] }[];
   };
 }
 
@@ -400,7 +416,7 @@ interface DeepgramStreamMessage {
   duration?: number;
   is_final?: boolean;
   speech_final?: boolean;
-  channel?: { alternatives?: { transcript?: string; words?: DeepgramWord[] }[] };
+  channel?: { alternatives?: { transcript?: string; languages?: string[]; words?: DeepgramWord[] }[] };
   description?: string;
   err_code?: string;
   err_msg?: string;

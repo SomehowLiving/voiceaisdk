@@ -2,6 +2,7 @@ import { VoiceError } from "./errors.ts";
 import { chatModel } from "./model.ts";
 import type { Session, TurnContext } from "./session.ts";
 import { raceAbort, within } from "./util/async.ts";
+import { languageCode, languageName, pickLanguage } from "./util/languages.ts";
 
 /** Something the agent can do besides talking. */
 export interface AgentTool {
@@ -91,7 +92,7 @@ export function agent(options: AgentOptions): Agent {
     let wrote = false;
     try {
       const request: ModelRequest = {
-        instructions: [instructions, SPOKEN, language && spokenIn(languageName(language))].filter(Boolean).join("\n\n"),
+        instructions: [instructions, SPOKEN, language && spokenIn(language, session.languages)].filter(Boolean).join("\n\n"),
         messages: [
           ...history.map(({ role, text: said, interrupted }) => ({ role, content: interrupted ? `${said} [interrupted]`.trim() : said })),
           { role: "user" as const, content: text },
@@ -117,7 +118,7 @@ export function agent(options: AgentOptions): Agent {
     } catch (error) {
       if (signal.aborted) throw error;
       session._report(error instanceof VoiceError ? error : new VoiceError("provider_error", { message: `The language model failed: ${error instanceof Error ? error.message : String(error)}`, cause: error }));
-      const apology = options.apology ?? APOLOGY[(language ?? "en").toLowerCase().split("-")[0]];
+      const apology = options.apology ?? APOLOGY[languageCode(language ?? "en")];
       if (apology) yield wrote ? ` ${apology}` : apology;
     } finally {
       stop.abort();
@@ -127,15 +128,13 @@ export function agent(options: AgentOptions): Agent {
   return Object.assign(reply, greeting ? { greeting } : {});
 }
 
-/** The voice belongs to one language, and reads others with a heavy accent. */
-function spokenIn(language: string): string {
-  return `Speak ${language}, written in its usual script. Your voice cannot speak other languages: if they ask for one, say so in ${language}, and do not write phrases in it.`;
-}
-
-function languageName(code: string): string {
-  try {
-    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
-  } catch {
-    return code;
+/** The voice only reads the session's languages well, and others with a heavy accent. */
+function spokenIn(language: string, languages: readonly string[]): string {
+  const now = languageName(language);
+  if (languages.length < 2) {
+    return `Speak ${now}, written in its usual script. Your voice cannot speak other languages: if they ask for one, say so in ${now}, and do not write phrases in it.`;
   }
+  const names = languages.map((one) => (one === pickLanguage(languages, language) ? now : languageName(one)));
+  const all = `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return `You speak ${all}, and no other languages. They are speaking ${now} now, so answer in ${now}, also when they mix in words from another language. If they ask you to switch, do it right away. Write each language in its usual script, because that decides how your voice reads it.`;
 }

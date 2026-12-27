@@ -2,7 +2,7 @@ import { pcmToBytes, samplesToMs } from "../audio/pcm.ts";
 import { Resampler } from "../audio/resample.ts";
 import { VoiceError } from "../errors.ts";
 import { createProvider } from "../provider/index.ts";
-import type { Provider } from "../types.ts";
+import type { Provider, ProviderContext } from "../types.ts";
 import { encodeBase64 } from "../util/socket.ts";
 import { energyVad, SpeechSegmenter } from "../vad.ts";
 import { baseLanguage, cloudClient, type CloudOptions, type StreamControl } from "./cloud.ts";
@@ -41,7 +41,7 @@ export function openai(options: OpenAIOptions = {}): Provider {
     async transcribe(audio, ctx) {
       const form = new FormData();
       form.set("model", options.model ?? "gpt-transcribe");
-      if (ctx.language) form.append("languages[]", baseLanguage(ctx.language));
+      for (const language of spoken(ctx)) form.append("languages[]", language);
       for (const term of options.keyterms ?? []) form.append("keywords[]", term);
       const json = await client.transcribe<{ text?: string; languages?: { code: string }[] }>(`${base}/v1/audio/transcriptions`, audio, ctx, form);
       return { text: json.text?.trim() ?? "", language: json.languages?.[0]?.code };
@@ -82,7 +82,7 @@ export function openai(options: OpenAIOptions = {}): Provider {
                 format: { type: "audio/pcm", rate: ctx.sampleRate },
                 transcription: {
                   model: options.liveModel ?? "gpt-live-transcribe",
-                  ...(ctx.language ? { languages: [baseLanguage(ctx.language)] } : {}),
+                  ...(spoken(ctx).length ? { languages: spoken(ctx) } : {}),
                   ...(options.keyterms?.length ? { keywords: options.keyterms } : {}),
                 },
                 turn_detection: null,
@@ -153,4 +153,8 @@ interface OpenAIMessage {
   delta?: string;
   transcript?: string;
   error?: { type?: string; code?: string; message?: string };
+}
+
+function spoken({ language, languages }: ProviderContext): string[] {
+  return (languages ?? (language ? [language] : [])).map(baseLanguage);
 }

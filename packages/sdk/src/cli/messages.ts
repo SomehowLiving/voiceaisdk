@@ -1,7 +1,8 @@
 import type { StageName } from "../types.ts";
 import type { StagePlacement, TurnMetrics } from "../session.ts";
 
-export type Language = "en" | "hi";
+/** `"both"` follows the caller from one to the other. */
+export type Language = "both" | "en" | "hi";
 
 /** What the server tells the page, next to the audio on the same socket. */
 export type ServerMessage =
@@ -10,6 +11,8 @@ export type ServerMessage =
   /** A provider failed or stopped answering, so another one took over. */
   | { type: "switched"; stages: Partial<Record<StageName, StagePlacement>>; text: string }
   | { type: "said"; text: string; final: boolean }
+  /** The conversation went over to another language. */
+  | { type: "language"; name: string }
   /** Heard, and not treated as a turn. */
   | { type: "ignored"; text: string; reason: "acknowledgement" | "echo" | "speaker" }
   /** `first` starts a new reply. If the last one was never spoken, this one replaces it. */
