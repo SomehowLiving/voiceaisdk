@@ -27,7 +27,7 @@ export {
   type TurnReply,
   type VadOptions,
 } from "./session.ts";
-export type { MainSpeakerOptions } from "./speaker.ts";
+export type { MainSpeakerOptions, Strictness } from "./speaker.ts";
 export { Speech, type SpeakResult, type SpeechChunk, type SpeechFormat } from "./speech.ts";
 export { VoiceError, type VoiceErrorCode } from "./errors.ts";
 export { memoryTransport, PlaybackClock, type MemoryCaller, type MemoryTransportOptions, type Transport } from "./transport.ts";

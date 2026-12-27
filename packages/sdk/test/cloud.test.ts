@@ -219,6 +219,30 @@ describe("cartesia()", () => {
     await german.done;
   });
 
+  test("a clip in one of several languages goes to the live model, because the other one translates", async () => {
+    const opened: FakeSocket[] = [];
+    class Socket extends FakeSocket {
+      constructor() {
+        super();
+        opened.push(this);
+      }
+    }
+    const { fn, calls } = fakeFetch(() => Response.json({ text: "Hello" }));
+    const provider = cartesia({ apiKey: "k", fetch: fn, WebSocket: Socket });
+    const ctx = { signal: new AbortController().signal, sampleRate: 16000, encoding: "pcm16", language: "hi" } as const;
+    const heard = provider.transcribe!(tone(250), { ...ctx, languages: ["hi", "en"] });
+    await until(() => opened.length === 1);
+    const send = (message: object) => opened[0].receive(JSON.stringify(message));
+    send({ type: "connected" });
+    await until(() => opened[0].json().some((m) => m.type === "close"));
+    send({ type: "turn.end", transcript: "नमस्ते।" });
+    send({ type: "turn.end", transcript: "How are you?" });
+    opened[0].close(1000);
+    assert.equal((await heard).text, "नमस्ते। How are you?");
+    assert.equal(calls.length, 0);
+    assert.equal((await provider.transcribe!(tone(250), ctx)).text, "Hello");
+  });
+
   test("a refused connection is explained by asking whether the key works", async () => {
     const { fn, calls } = fakeFetch(() => new Response("no", { status: 401 }));
     const { opened, done } = listening(cartesia, never(), { fetch: fn });

@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { agent } from "../agent.ts";
+import type { Strictness } from "../speaker.ts";
 import type { ModelProvider } from "../device/index.ts";
 import { createSession, type Pipeline, type TurnContext } from "../session.ts";
 import { webSocketAudio } from "../transports/ws.ts";
@@ -50,7 +51,8 @@ interface Wishes {
   listen: string;
   speak: string;
   answers: "model" | "repeat";
-  onlyMe: boolean;
+  /** How strictly to ignore everybody but the caller, or undefined to hear everybody. */
+  onlyMe: Strictness | undefined;
 }
 
 function reason(error: unknown): string {
@@ -106,13 +108,13 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
       await using session = await createSession(pipeline, {
         language: SPOKEN[language],
         vad: { silenceMs: SILENCE_MS },
-        ...(onlyMe ? { mainSpeaker: (voices ??= mainSpeaker()) } : {}),
+        ...(onlyMe ? { mainSpeaker: { ...(voices ??= mainSpeaker()), strictness: onlyMe } } : {}),
         idleTimeoutMs: 2 * 60_000,
         timeoutMs: 15 * 60_000,
       });
       const say = () => LINES[session.language === "hi" ? "hi" : "en"];
       const { stt, tts } = session.placement;
-      note(`started in ${SPOKEN[language].map(languageName).join(" and ")}, ${titleOf(stt!.provider)} listens, ${titleOf(tts!.provider)} speaks, ${answers === "model" ? `${model} answers` : "repeating"}${onlyMe ? ", hearing one person only" : ""}`);
+      note(`started in ${SPOKEN[language].map(languageName).join(" and ")}, ${titleOf(stt!.provider)} listens, ${titleOf(tts!.provider)} speaks, ${answers === "model" ? `${model} answers` : "repeating"}${onlyMe ? `, hearing one person only (${onlyMe})` : ""}`);
 
       // Load what is needed now, and the backups in the background, so that switching to them is quick.
       const loading: Promise<void>[] = [];
@@ -227,7 +229,7 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
       language: (["both", "hi"] as const).find((one) => one === wish.get("language")) ?? "en",
       listen: wish.get("listen") ?? "auto",
       speak: wish.get("speak") ?? "auto",
-      onlyMe: wish.get("hears") === "me",
+      onlyMe: wish.get("hears") === "me" ? ((["relaxed", "strict"] as const).find((one) => one === wish.get("strictness")) ?? "balanced") : undefined,
       answers: wish.get("answers") === "model" && model ? "model" : "repeat",
     });
   });

@@ -122,7 +122,7 @@ const automatic: DocPage = {
     p("If that one fails during a call, the next one takes over, like with [any list](/docs/concepts/placement-and-fallback). `npx voiceai-sdk doctor` prints the same choice without starting a session."),
     h2("The order"),
     ul(
-      "**Sarvam first for Indian languages**, because that is what it is made for. That includes a list with one of them. In English it comes after the others.",
+      "**Sarvam first for Indian languages**, because that is what it is made for. That includes a list with one of them. In English it comes after the others. For speaking Hindi, or Hindi and English, Cartesia comes before it, because its voice changes less from one sentence to the next.",
       "**Then providers that can both listen and speak** the language: Deepgram, Cartesia, ElevenLabs, AssemblyAI.",
       "**Then the rest** in the cloud.",
       "**Models on this machine last**, when their packages are installed. Silero detects speech if it is there, and a simple level detector otherwise.",

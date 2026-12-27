@@ -4,7 +4,7 @@ import type { Provider, Voice, Word } from "../types.ts";
 import { baseLanguage, cloudClient, voiceLanguage, type CloudOptions } from "./cloud.ts";
 
 export interface CartesiaOptions extends CloudOptions {
-  /** Speech-to-text model for finished clips. Default `"ink-whisper"`, the only one Cartesia offers for them. */
+  /** Speech-to-text model for finished clips. Default `"ink-whisper"`, or `liveModel` when the session has several languages. */
   model?: string;
   /**
    * Speech-to-text model for `listen`. By default `"ink-2"` for the languages it knows (English, French, Hindi,
@@ -78,7 +78,7 @@ export function cartesia(options: CartesiaOptions = {}): Provider {
   const base = (options.baseUrl ?? "https://api.cartesia.ai").replace(/\/$/, "");
   const client = cloudClient(NAME, "CARTESIA_API_KEY", options, (key) => ({ Authorization: `Bearer ${key}`, "Cartesia-Version": VERSION }));
 
-  return createProvider({
+  const provider: Provider = createProvider({
     name: NAME,
     capabilities: { streamingStt: true, streamingTts: true, wordTimings: true, voices: true },
     sampleRates: { input: [16000, 24000, 8000, 48000], output: [24000, 16000, 8000, 48000, 22050] },
@@ -87,6 +87,20 @@ export function cartesia(options: CartesiaOptions = {}): Provider {
     available: client.available,
 
     async transcribe(audio, ctx) {
+      // Ink Whisper takes Hindi for English unless it is told the language, and then writes a translation.
+      if (ctx.languages && !options.model) {
+        const texts: string[] = [];
+        const words: Word[] = [];
+        const clip = (async function* () {
+          yield audio;
+        })();
+        for await (const event of provider.listen!(clip, ctx)) {
+          if (event.type !== "final") continue;
+          texts.push(event.text);
+          words.push(...(event.words ?? []));
+        }
+        return { text: texts.join(" "), words };
+      }
       const form = new FormData();
       form.set("model", options.model ?? "ink-whisper");
       if (ctx.language && !ctx.languages) form.set("language", baseLanguage(ctx.language));
@@ -167,6 +181,7 @@ export function cartesia(options: CartesiaOptions = {}): Provider {
       return voices;
     },
   });
+  return provider;
 }
 
 function toWords(words: CartesiaWord[] | undefined): Word[] {

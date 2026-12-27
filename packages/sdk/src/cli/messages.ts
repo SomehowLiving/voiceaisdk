@@ -1,4 +1,5 @@
 import type { StageName } from "../types.ts";
+import type { Strictness } from "../speaker.ts";
 import type { StagePlacement, TurnMetrics } from "../session.ts";
 
 /** `"both"` follows the caller from one to the other. */
@@ -6,7 +7,7 @@ export type Language = "both" | "en" | "hi";
 
 /** What the server tells the page, next to the audio on the same socket. */
 export type ServerMessage =
-  | { type: "ready"; stages: Partial<Record<StageName, StagePlacement>>; silenceMs: number; onlyMe: boolean }
+  | { type: "ready"; stages: Partial<Record<StageName, StagePlacement>>; silenceMs: number; onlyMe?: Strictness }
   | { type: "status"; text: string }
   /** A provider failed or stopped answering, so another one took over. */
   | { type: "switched"; stages: Partial<Record<StageName, StagePlacement>>; text: string }

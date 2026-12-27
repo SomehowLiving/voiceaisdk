@@ -4,7 +4,7 @@ import { resample, Resampler } from "./audio/resample.ts";
 import { isAbortError, toVoiceError, VoiceError } from "./errors.ts";
 import type { AutoInput } from "./auto.ts";
 import { StageSlot, type StageInput } from "./placement.ts";
-import { ISOLATED, MainSpeaker, SpeakerWatch, type Judge, type MainSpeakerOptions } from "./speaker.ts";
+import { MainSpeaker, RULES, SpeakerWatch, type Judge, type MainSpeakerOptions } from "./speaker.ts";
 import { Speech, type SpeakResult, type SpeechFormat, type SynthChunk } from "./speech.ts";
 import type { Transport } from "./transport.ts";
 import type {
@@ -1261,7 +1261,7 @@ export class Session implements AsyncDisposable {
             afterOther = now() - otherAt < AFTER_OTHER_MS;
             if (speaker) {
               const over = turn!.over;
-              const current: Stretch = new Stretch(rate, turn!, (audio, isolated) => this.#sameVoice(audio, !over && !this.#overlap(), isolated), () => speaker.known, (who, at) => onVoice(current, who, at));
+              const current: Stretch = new Stretch(rate, turn!, (audio, isolated) => this.#sameVoice(audio, !over && !this.#overlap(), isolated), () => speaker.known, (who, at) => onVoice(current, who, at), speaker.rules);
               current.watch.recall(concatPcm(around).slice(0, -preroll.reduce((n, { raw }) => n + raw.length, 0)));
               for (const chunk of preroll) current.push(chunk);
               stretch = current;
@@ -1372,9 +1372,10 @@ export class Session implements AsyncDisposable {
       let margin = await judge(audio, learn);
       if (!this.#isolating) return margin;
       // Most of the others are gone already, so the caller gets the benefit of the doubt.
-      margin += ISOLATED;
+      const { isolated: easier } = this.#speaker?.rules ?? RULES.relaxed;
+      margin += easier;
       // Somebody who talks over the caller hides their voice. Without them it may be recognized.
-      if (margin < 0 && isolated && this.#speaker?.known) margin = Math.max(margin, (await judge(isolated, false)) + ISOLATED);
+      if (margin < 0 && isolated && this.#speaker?.known) margin = Math.max(margin, (await judge(isolated, false)) + easier);
       return margin;
     } catch (error) {
       this.#giveUp("mainSpeaker", error);
@@ -1712,9 +1713,9 @@ class Stretch {
   #recent: Int16Array[] = [];
   #length = 0;
 
-  constructor(rate: number, turn: CallerTurn, judge: Judge, known: () => boolean, onVoice: (who: "caller" | "other", at: number) => void) {
+  constructor(rate: number, turn: CallerTurn, judge: Judge, known: () => boolean, onVoice: (who: "caller" | "other", at: number) => void, rules: MainSpeaker["rules"]) {
     this.turn = turn;
-    this.watch = new SpeakerWatch(rate, judge, known, onVoice);
+    this.watch = new SpeakerWatch(rate, judge, known, onVoice, rules);
     this.#keep = msToSamples(6000, rate);
   }
 
@@ -1832,9 +1833,10 @@ function validateOptions(options: SessionOptions, stages: Partial<Record<StageNa
     throw new VoiceError("unsupported", { message: "mainSpeaker and endOfTurn need the session's own turn detection. Remove vad: false" });
   }
   if (options.mainSpeaker) {
-    const { model, threshold, isolator } = options.mainSpeaker;
+    const { model, threshold, isolator, strictness } = options.mainSpeaker;
     if (typeof model?.embed !== "function") throw new VoiceError("unsupported", { message: "mainSpeaker needs a model, such as { model: device.voiceprint() }" });
     if (threshold !== undefined && !(threshold > 0 && threshold < 1)) throw new VoiceError("unsupported", { message: "mainSpeaker.threshold must be between 0 and 1" });
+    if (strictness !== undefined && !Object.hasOwn(RULES, strictness)) throw new VoiceError("unsupported", { message: 'mainSpeaker.strictness must be "relaxed", "balanced" or "strict"' });
     if (isolator && typeof isolator.open !== "function") throw new VoiceError("unsupported", { message: "mainSpeaker.isolator needs a model, such as device.isolator()" });
   }
   if (options.endOfTurn && typeof options.endOfTurn.finished !== "function") {

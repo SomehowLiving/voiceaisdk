@@ -217,7 +217,7 @@ const cartesia: DocPage = {
       ["Option", "Default", "What it does"],
       [
         ["`apiKey`", "`CARTESIA_API_KEY`", "Your key. Server only."],
-        ["`model`", "`ink-whisper`", "Speech-to-text model for finished clips."],
+        ["`model`", "`ink-whisper`", "Speech-to-text model for finished clips. With several languages, `liveModel` hears them by default, because `ink-whisper` can write Hindi as English. That takes a few seconds longer."],
         ["`liveModel`", "Follows `language`", "Speech-to-text model for `listen` and conversations. See below."],
         ["`voiceModel`", "`sonic-3.6`", "Text-to-speech model."],
         ["`voice`", "Follows `language`", "Voice id for every language."],

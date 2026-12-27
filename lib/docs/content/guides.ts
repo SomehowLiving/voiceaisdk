@@ -433,22 +433,40 @@ const mainSpeaker: DocPage = {
         ["Somebody else, during a reply", "Keeps talking"],
         ["Somebody else, right after the caller", "Ends the caller's turn there and answers it"],
         ["The caller, with a quieter voice behind them", "Listens to the whole turn. The words behind may still be transcribed"],
-        ["Less than a second of speech, like \"yes\"", "Takes it for the caller, unless somebody else was just talking. An `isolator` removes most of what others say"],
+        ["Less than a second of speech, like \"yes\"", "Ignores it if it sounds little like the caller or comes from further away. When in doubt, listens"],
         ["A new voice, after 30 seconds without the caller", "Accepts it as well, in case the phone was passed on"],
       ],
     ),
     h3("Remove the other voices"),
     p("`model` recognizes voices, but it needs about a second of speech, and can't pull two voices apart. `isolator` removes other people and noise from the sound before speech detection and transcription hear it. The session teaches it the caller's voice during the call. What it removes completely is not reported as `ignored`, because the session never hears it."),
     p("It takes about a third of a CPU core per call on a laptop, and adds about 50 ms. On a server, every call gets its own process. If the computer can't keep up, the session reports an `error` and goes on without it."),
+    h3("Turn off automatic volume"),
+    p("Browsers raise the volume when it is quiet, which makes somebody across the room as loud as the caller. Ask for the microphone without it, and distance helps to tell people apart. In our tests nothing made a bigger difference."),
+    ts(`
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
+      });
+    `),
+    h3("How strict to be"),
+    p("Sometimes it isn't clear who is talking. `strictness` decides what happens then:"),
+    table(
+      ["`strictness`", "What it does", "Good for"],
+      [
+        ["`\"relaxed\"`", "Listens when in doubt. Ignores distance, and takes every short remark for the caller's", "Phone calls, where nobody else is near"],
+        ["`\"balanced\"`", "Ignores people who are clearly further away, and short remarks that sound little like the caller", "Most calls. The default"],
+        ["`\"strict\"`", "Ignores when in doubt, and never accepts a new voice. It also misses more of the caller's own short answers, like \"yes\"", "Noisy rooms"],
+      ],
+    ),
     h3("Options"),
     table(
       ["Option", "What it does", "Default"],
       [
         ["`model`", "Recognizes voices", "Required"],
+        ["`strictness`", "What to do when it isn't clear who is talking", "`\"balanced\"`"],
         ["`isolator`", "Removes everybody but the caller from the sound: `device.isolator()`", "Off"],
         ["`sample`", "A few seconds of the caller, as 16 kHz mono PCM, when you know who will call", "Learned from the call"],
         ["`threshold`", "How alike a voice must be, from 0 to 1. Higher ignores more people, and at some point the caller", "`0.3`, and 0.05 lower for the first few seconds of the caller"],
-        ["`acceptAfterMs`", "How long the caller must be away before a new voice is accepted", "`30000`"],
+        ["`acceptAfterMs`", "How long the caller must be away before a new voice is accepted", "`30000`, or never when `\"strict\"`"],
       ],
     ),
     h3("How well it works"),
@@ -462,7 +480,18 @@ const mainSpeaker: DocPage = {
         ["The caller heard correctly while somebody else talked", "5 of 12", "6 of 12"],
       ],
     ),
-    p("These tests used `model` only, with 14 generated voices. Alone, the caller was recognized in 14 of 14 sentences, and somebody else was ignored in 13 of 14. In rougher simulated calls, with room echo and noise, it kept 106 of 112 of the caller's sentences and ignored 99 of 112 of somebody else's. In five live calls through Deepgram, Groq and Sarvam, it ignored the second person, except for one scrap of a sentence, which we then fixed."),
+    p("Those calls ran before `strictness` existed, and behaved like `\"relaxed\"`. We compared the settings in simulated calls between generated voices, each caller with the most similar other voice. These calls only test who is heard, not the transcription:"),
+    table(
+      ["In the simulated calls", "Automatic volume, `\"relaxed\"`", "No automatic volume, `\"balanced\"`", "No automatic volume, `\"strict\"`"],
+      [
+        ["Sentences by somebody else that were heard", "12 of 18", "2 of 27", "1 of 27"],
+        ["Short remarks by somebody else that were heard", "12 of 24", "2 of 36", "2 of 36"],
+        ["The caller's sentences and numbers that were heard", "23 of 30", "43 of 45", "42 of 45"],
+        ["The caller's short remarks that were heard", "10 of 12", "15 of 18", "11 of 18"],
+      ],
+    ),
+    p("Without automatic volume, the other person was 6 to 14 dB quieter than the caller. Somebody who sounds alike and is just as loud still gets through more than half of the time, with every setting."),
+    p("The next tests used `model` only, with 14 generated voices. Alone, the caller was recognized in 14 of 14 sentences, and somebody else was ignored in 13 of 14. In rougher simulated calls, with room echo and noise, it kept 106 of 112 of the caller's sentences and ignored 99 of 112 of somebody else's. In five live calls through Deepgram, Groq and Sarvam, it ignored the second person, except for one scrap of a sentence, which we then fixed."),
     ul(
       "**Two people at once is the hard case.** With a second voice about half as loud as the caller, parts of the caller's sentence were sometimes ignored.",
       "**If somebody else talks first,** they are taken for the caller. Pass a `sample` if that matters.",

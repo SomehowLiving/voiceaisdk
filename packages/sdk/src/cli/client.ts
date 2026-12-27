@@ -1,4 +1,5 @@
 import { connectAudioSocket, type AudioSocket } from "../transports/browser.ts";
+import type { Strictness } from "../speaker.ts";
 import type { Choice, Language, ServerMessage, Setup } from "./messages.ts";
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -64,6 +65,11 @@ if (setup.onlyMe !== true) {
   option("hears", "me").disabled = true;
   $("#me-note").textContent = `Not available: ${setup.onlyMe}`;
 } else if (localStorage.getItem("hears") === "me") option("hears", "me").checked = true;
+const strictness = $("#strictness");
+const remembered = strictness.querySelector<HTMLInputElement>(`input[value="${CSS.escape(localStorage.getItem("strictness") ?? "")}"]`);
+if (remembered) remembered.checked = true;
+const showStrictness = () => (strictness.hidden = !option("hears", "me").checked);
+showStrictness();
 showChoices();
 for (const language of LANGUAGES) option("language", language).addEventListener("change", showChoices);
 if (!usual) {
@@ -89,7 +95,8 @@ navigator.mediaDevices.addEventListener("devicechange", () => void listMicrophon
 
 async function openMicrophone(): Promise<MediaStream> {
   const wanted = microphones.value || localStorage.getItem(REMEMBERED);
-  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
+  // Automatic volume makes somebody across the room as loud as the caller, and then only the voice tells them apart.
+  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: !option("hears", "me").checked, channelCount: 1 };
   // Not `exact`: a microphone that was unplugged should not stop the call.
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...audio, ...(wanted ? { deviceId: wanted } : {}) } });
   await listMicrophones(stream.getAudioTracks()[0]?.getSettings().deviceId);
@@ -121,7 +128,7 @@ function note(turn: HTMLElement, text: string) {
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 let silenceMs = 0;
-let onlyMe = false;
+let onlyMe: Strictness | undefined;
 let lastAnswer: HTMLElement | undefined;
 
 function showStages(placement: Extract<ServerMessage, { type: "ready" }>["stages"]) {
@@ -129,7 +136,7 @@ function showStages(placement: Extract<ServerMessage, { type: "ready" }>["stages
   stages.hidden = false;
   stages.textContent = (["vad", "stt", "tts"] as const)
     .map((stage) => `${names[stage]}: ${placement[stage] ? `${placement[stage].provider} (${placement[stage].placement})` : "built in"}`)
-    .concat(`Hears: ${onlyMe ? "only you" : "everyone"}`)
+    .concat(`Hears: ${onlyMe ? `only you (${onlyMe})` : "everyone"}`)
     .join(" · ");
 }
 
@@ -278,7 +285,7 @@ async function start() {
     if (message.type !== "mark" && message.type !== "clear") receive(message);
   });
   // The microphone and who it hears can still be changed, which starts the call again.
-  for (const input of choices.querySelectorAll<HTMLFieldSetElement>("fieldset:not(#microphones, #hearing)")) input.disabled = true;
+  for (const input of choices.querySelectorAll<HTMLFieldSetElement>("fieldset:not(#microphones, #hearing, #strictness)")) input.disabled = true;
   stopMeter = meter(stream, call.context);
   callButton.disabled = false;
   callButton.textContent = "Hang up";
@@ -312,6 +319,11 @@ microphones.addEventListener("change", () => {
 });
 $("#hearing").addEventListener("change", () => {
   localStorage.setItem("hears", option("hears", "me").checked ? "me" : "everyone");
+  showStrictness();
+  restart();
+});
+strictness.addEventListener("change", (event) => {
+  localStorage.setItem("strictness", (event.target as HTMLInputElement).value);
   restart();
 });
 

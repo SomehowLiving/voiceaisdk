@@ -63,15 +63,19 @@ export function auto(options: AutoOptions = {}): AutoInput {
       const languages = typeof language === "string" ? [language] : language;
       const candidates = everything();
       const pick = (stage: StageName) => candidates.filter((provider) => implementsStage(provider, stage) && languages.every((one) => knows(provider, stage, one)));
-      const rank = (provider: Provider) => {
+      const spoken = languages.map(baseLanguage);
+      const hindi = spoken.includes("hi") && spoken.every((one) => one === "hi" || one === "en");
+      const rank = (provider: Provider, stage: StageName) => {
         if (own.includes(provider)) return 0;
-        if (provider.placement !== "cloud") return 4;
+        if (provider.placement !== "cloud") return 5;
+        // Its Hindi voice changes less from one sentence to the next than Sarvam's.
+        if (hindi && stage === "tts" && provider.name === "cartesia") return 1;
         // Sarvam is made for Indian languages, and only comes first for those.
-        if (provider.name === "sarvam") return languages.every((one) => baseLanguage(one) === "en") ? 3 : 1;
+        if (provider.name === "sarvam") return spoken.every((one) => one === "en") ? 4 : 2;
         // One provider that hears and speaks the language is better than half of one.
-        return implementsStage(provider, "stt") && implementsStage(provider, "tts") && languages.every((one) => knows(provider, "tts", one)) ? 2 : 3;
+        return implementsStage(provider, "stt") && implementsStage(provider, "tts") && languages.every((one) => knows(provider, "tts", one)) ? 3 : 4;
       };
-      const ordered = (stage: StageName) => pick(stage).sort((a, b) => rank(a) - rank(b));
+      const ordered = (stage: StageName) => pick(stage).sort((a, b) => rank(a, stage) - rank(b, stage));
       const [stt, tts] = [ordered("stt"), ordered("tts")];
       for (const [list, job] of [[stt, "understands"], [tts, "speaks"]] as const) {
         if (!list.length) throw new VoiceError("unsupported", { message: `auto() knows no ${prefer === "private" ? "model for this machine" : "provider"} that ${job} ${languages.map((one) => `"${one}"`).join(" and ")}` });

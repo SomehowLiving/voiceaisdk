@@ -40,6 +40,12 @@ export const page = `<!doctype html>
           <label><input type="radio" name="hears" value="everyone" checked /><span><b>Everyone</b><small>Whoever talks gets an answer</small></span></label>
           <label><input type="radio" name="hears" value="me" /><span><b>Only me</b><small id="me-note">Learns your voice from your first sentence, and ignores other people</small></span></label>
         </fieldset>
+        <fieldset class="wide three" id="strictness" hidden>
+          <legend>How strictly it ignores others</legend>
+          <label><input type="radio" name="strictness" value="relaxed" /><span><b>Relaxed</b><small>Misses the least of what you say</small></span></label>
+          <label><input type="radio" name="strictness" value="balanced" checked /><span><b>Balanced</b><small>Ignores voices further away</small></span></label>
+          <label><input type="radio" name="strictness" value="strict" /><span><b>Strict</b><small>May also miss a short "yes" from you</small></span></label>
+        </fieldset>
         <fieldset class="wide">
           <legend>Who answers</legend>
           <label><input type="radio" name="answers" value="model" /><span><b>A language model</b><small id="model-note"></small></span></label>
