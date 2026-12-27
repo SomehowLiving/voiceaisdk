@@ -10,6 +10,8 @@ export type ServerMessage =
   /** A provider failed or stopped answering, so another one took over. */
   | { type: "switched"; stages: Partial<Record<StageName, StagePlacement>>; text: string }
   | { type: "said"; text: string; final: boolean }
+  /** Heard while the agent talked, and not treated as a turn. */
+  | { type: "ignored"; text: string; reason: "acknowledgement" | "echo" }
   /** `first` starts a new reply. If the last one was never spoken, this one replaces it. */
   | { type: "reply"; text: string; first: boolean }
   /** The reply can be heard now. */

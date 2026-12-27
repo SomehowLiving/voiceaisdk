@@ -13,6 +13,9 @@ import { answerModel, describe, PATIENCE_MS, providers, ready, titleOf } from ".
 import { acceptWebSocket } from "./socket.ts";
 
 const SILENCE_MS = 700;
+/** Below this the microphone sends nothing, as virtual ones do without their app. Out of 32768. */
+const SILENT_PEAK = 30;
+const SILENT_AFTER_S = 6;
 
 /** What the page itself says. */
 const LINES: Record<Language, { ask: string; repeat: string; unreachable: string; said: string }> = {
@@ -71,7 +74,21 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
     const id = ++calls;
     const say = LINES[language];
     const note = (text: string) => log(`${new Date().toLocaleTimeString("en-GB")}  Call ${id}: ${text}`);
-    const audio = webSocketAudio(socket);
+    const connection = webSocketAudio(socket);
+    let turns = 0;
+    let loudest = 0;
+    const listening = async function* () {
+      let samples = 0;
+      for await (const pcm of connection.input) {
+        for (const sample of pcm) loudest = Math.max(loudest, Math.abs(sample));
+        const before = samples;
+        samples += pcm.length;
+        const mark = SILENT_AFTER_S * connection.inputSampleRate;
+        if (before < mark && samples >= mark && loudest < SILENT_PEAK) note("no sound from the microphone so far. The page can switch to another one");
+        yield pcm;
+      }
+    };
+    const audio = { ...connection, input: listening() };
     const tell = (message: ServerMessage) => {
       if (socket.readyState === 1) socket.send(JSON.stringify(message));
     };
@@ -102,7 +119,11 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
         await Promise.all(loading);
       }
 
-      session.on("transcript", (e) => tell({ type: "said", text: e.text, final: e.type === "final" }));
+      session.on("transcript", (e) => {
+        if (e.type === "final") turns++;
+        tell({ type: "said", text: e.text, final: e.type === "final" });
+      });
+      session.on("ignored", (e) => tell({ type: "ignored", ...e }));
       session.on("speech.start", () => tell({ type: "speaking" }));
       session.on("speech.end", ({ heard, text, interrupted }) => tell({ type: "spoken", heard, text, interrupted }));
       session.on("metrics", (metrics) => tell({ type: "timing", metrics }));
@@ -151,7 +172,7 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
         tell({ type: "problem", text: reason(error) });
       }
     } finally {
-      note("ended");
+      note(`ended, ${turns ? `heard you ${turns} time${turns === 1 ? "" : "s"}` : loudest < SILENT_PEAK ? "the microphone was silent" : "there was sound, but no words"}`);
       socket.close(1000);
     }
   }

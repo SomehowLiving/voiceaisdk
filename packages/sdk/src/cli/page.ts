@@ -30,6 +30,10 @@ export const page = `<!doctype html>
           <legend><label class="plain" for="speak">Who speaks</label></legend>
           <select id="speak" name="speak"></select>
         </fieldset>
+        <fieldset class="full" id="microphones">
+          <legend><label class="plain" for="microphone">Microphone</label></legend>
+          <select id="microphone"></select>
+        </fieldset>
         <fieldset class="wide">
           <legend>Who answers</legend>
           <label><input type="radio" name="answers" value="model" /><span><b>A language model</b><small id="model-note"></small></span></label>
@@ -41,6 +45,7 @@ export const page = `<!doctype html>
         <button id="call" type="button">Start talking</button>
         <button id="mute" type="button" hidden aria-pressed="false">Mute</button>
         <div id="level" aria-hidden="true"><i></i></div>
+        <p id="silent" role="alert" hidden></p>
         <p id="hint">Use headphones if you can. Talk over the reply to interrupt it.</p>
       </div>
 
@@ -121,6 +126,9 @@ label {
 }
 label + label {
   border-top: 0;
+}
+fieldset.full {
+  grid-column: 1 / -1;
 }
 fieldset.wide {
   grid-column: 1 / -1;
@@ -217,6 +225,10 @@ button:focus-visible {
   background: var(--amber);
   transform: scaleX(0);
   transform-origin: left;
+}
+#silent {
+  flex-basis: 100%;
+  color: var(--red);
 }
 #hint {
   flex-basis: 100%;

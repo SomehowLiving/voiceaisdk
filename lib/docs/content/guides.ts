@@ -288,19 +288,32 @@ const interruptions: DocPage = {
   description: "What the session does when a caller talks over the reply, and what you can control.",
   section,
   blocks: [
-    p("People interrupt. When the caller starts talking during a reply, `converse` stops speaking and listens. You don't have to write anything for this to work."),
+    p("People interrupt. When the caller asks for the floor during a reply, `converse` stops speaking and listens. An \"okay\" doesn't stop it. You don't have to write anything for this to work."),
     h2("What happens"),
     table(
       ["Step", "What the session does"],
       [
         ["The caller talks for `minSpeechMs`", "Decides it is speech, not a cough"],
-        ["Right after", "Stops the reply and drops audio already queued on the phone or in the browser"],
+        ["As their words arrive", "Checks whether they want the floor. The reply goes on until that is clear"],
+        ["If they do", "Stops the reply and drops audio already queued on the phone or in the browser"],
         ["At the same time", "Aborts `signal`, so your model stops writing"],
         ["Then", "Records only the words the caller heard, and emits `interrupt`"],
         ["When the caller stops", "Calls your handler with what they said"],
       ],
     ),
-    p("In our tests the reply stopped 0.5 to 0.6 seconds after the caller started. That includes the 0.2 seconds of speech it waits for."),
+    p("In our live tests the reply stopped 0.6 to 2.1 seconds after the caller started, mostly depending on how soon the provider sends the first words."),
+    h2("What doesn't stop the reply"),
+    table(
+      ["Heard during a reply", "What the session does"],
+      [
+        ["\"Okay\", \"mm-hmm\", \"haan, theek hai\"", "Keeps talking, and doesn't answer it"],
+        ["The agent's own voice, from a loudspeaker", "Ignores it, and keeps any words the caller added"],
+        ["\"Yes\", right after the agent asked something", "Treats it as an answer"],
+        ["\"Stop\", \"wait\", \"no\", or anything else", "Stops and listens"],
+      ],
+    ),
+    p("What it skips is reported as an `ignored` event, not as a `transcript`. The word lists cover English, Hindi and other major Indian languages, Spanish, French, German, Italian, Portuguese and Dutch, with a few words of Chinese and Japanese. In other languages, every word stops the reply. We tested this live in English and Hindi only."),
+    p("Echo is recognized by its words, so it can go wrong when the agent is loud and the caller talks over it: some providers write down only one of the two voices. Keep echo cancellation on, or use headphones."),
     h2("The model knows it was cut off"),
     p("An interrupted reply is marked in the history, and its text ends where the caller stopped it. Tell the model what that means:"),
     ts(`
@@ -315,6 +328,7 @@ const interruptions: DocPage = {
     p("The cut-off point is an estimate from how much audio had played. In our tests it was usually right to within a few words."),
     h2("The caller who wasn't finished"),
     p("Sometimes a caller pauses and carries on just as the agent is about to answer. If the reply has not started, the session waits and hands your handler both parts as one turn."),
+    p("It also waits up to 1.5 seconds longer when the words sound unfinished, as in \"My order number is\" or \"I want to\". This works in the languages above except Chinese and Japanese. Change the wait with `vad.unfinishedMs`, or set it to `0` to turn it off."),
     h2("Control it"),
     ts(`
       import { createSession } from "voiceai-sdk";
@@ -322,7 +336,7 @@ const interruptions: DocPage = {
 
       await using session = await createSession(deepgram(), {
         vad: { silenceMs: 600, minSpeechMs: 250 },
-        interruptions: true, // false plays every reply to the end
+        interruptions: true, // false plays every reply to the end, "immediate" stops at any speech
       });
 
       session.on("interrupt", ({ heard, text }) => {
@@ -332,6 +346,7 @@ const interruptions: DocPage = {
     ul(
       "**`minSpeechMs`** higher ignores more coughs and background voices, but reacts later.",
       "**`silenceMs`** lower answers sooner, but cuts in when people pause to think.",
+      "**`interruptions: \"immediate\"`** stops at any speech without waiting for words. It reacts sooner, but \"okay\" and echo stop the reply too.",
       "**`session.interrupt()`** stops the current reply from your own code.",
     ),
     tip(undefined, "Too many false interruptions usually means background noise. Try [Silero](/docs/providers/silero) before you raise `minSpeechMs`."),
@@ -440,7 +455,7 @@ const latency: DocPage = {
         });
       }
     `),
-    p("`totalMs` starts when the turn is judged finished, so add `silenceMs` to get what the caller waited. `replyMs` covers your handler and the first audio together."),
+    p("`totalMs` starts when the turn is judged finished, so add `silenceMs` to get what the caller waited. `replyMs` covers your handler and the first audio together, plus the extra wait if the caller sounded unfinished."),
     p("On a slow home connection we measured 2.6 to 3.6 seconds with Deepgram, silence included and with no language model in the loop. [Benchmarks](/docs/reference/benchmarks) has the details. Run this close to your providers and expect to do better."),
     h2("Audio in"),
     p("WAV files are recognized by their header. For raw audio, tell the session what it is getting:"),

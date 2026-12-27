@@ -571,6 +571,7 @@ const silero: DocPage = {
       [
         ["`vad.silenceMs`", "`700`", "Silence that ends a turn. Shorter answers sooner, but cuts people off mid-thought."],
         ["`vad.minSpeechMs`", "`200`", "Speech must last this long to count, or to interrupt a reply."],
+        ["`vad.unfinishedMs`", "`1500`", "Extra wait when the caller stops mid-sentence, as in \"My order number is\"."],
         ["`vad.threshold`", "`0.5`", "How sure the detector must be, from 0 to 1."],
       ],
     ),

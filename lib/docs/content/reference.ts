@@ -18,8 +18,8 @@ const session: DocPage = {
         ["`voice`", "`string`", "The provider's default"],
         ["`sampleRate`", "`8000 | 16000 | 24000 | 48000`", "`16000`"],
         ["`encoding`", "`\"pcm16\" | \"mulaw\"`", "`\"pcm16\"`"],
-        ["`vad`", "`{ silenceMs?, minSpeechMs?, threshold? }` or `false`", "`700`, `200`, `0.5`"],
-        ["`interruptions`", "`boolean`", "`true`"],
+        ["`vad`", "`{ silenceMs?, minSpeechMs?, threshold?, unfinishedMs? }` or `false`", "`700`, `200`, `0.5`, `1500`"],
+        ["`interruptions`", "`true`, `false` or `\"immediate\"`", "`true`"],
         ["`timeoutMs`, `idleTimeoutMs`", "`number`", "No limit"],
         ["`metadata`", "`Record<string, string>`", "`{}`"],
       ],
@@ -62,6 +62,7 @@ const session: DocPage = {
         ["`speech.start`", "`{ id, text }`", "A reply starts to play"],
         ["`speech.end`", "`{ id, interrupted, heard, text, durationMs }`", "It finished or was cut off"],
         ["`interrupt`", "`{ heard, text }`", "The caller talked over it"],
+        ["`ignored`", "`{ text, reason }`", "Heard during a reply and not answered: an `acknowledgement` or an `echo`"],
         ["`placement`", "`{ stage, provider, placement, reason, from?, error? }`", "A stage chose or changed provider"],
         ["`metrics`", "`{ turn, transcribeMs, replyMs, totalMs, stt, tts }`", "A turn is complete"],
         ["`error`", "`VoiceError`", "Something failed, and the session went on"],
@@ -182,7 +183,7 @@ const commands: DocPage = {
     sh(`
       npx voiceai-sdk talk
     `),
-    p("Opens a page on http://localhost:4010 where you can talk to the SDK. Choose the language, who listens, who speaks and who answers. Under each reply it shows what you heard before you interrupted, and where the time went. `--port` changes the port."),
+    p("Opens a page on http://localhost:4010 where you can talk to the SDK. Choose the language, who listens, who speaks, who answers and which microphone to use. If no sound arrives, the page tells you, and the terminal logs it. Under each reply it shows what you heard before you interrupted, and where the time went. `--port` changes the port."),
     table(
       ["Variable", "What it does"],
       [
@@ -391,7 +392,7 @@ const roadmap: DocPage = {
       "**Google Cloud, Azure, AWS and OpenRouter.** There are seven cloud providers, and these are not among them yet.",
       "**On-device speech in languages other than English.** Whisper understands many, but Kokoro only speaks English here.",
       "**Speech-to-speech models**, where one model hears and answers directly.",
-      "**Smarter turn detection.** Turns end after a fixed silence. Nothing looks at whether the sentence sounds finished.",
+      "**Turn detection from the voice.** The session looks at the words to tell whether a sentence is finished. It doesn't use tone or a model.",
       "**LiveKit, WebRTC and React Native.**",
       "**Agent framework packages** for the AI SDK, Mastra and OpenAI Agents. For now, pass [a function](/docs/reference/agent#your-own-model-or-framework) that returns text.",
       "**Export to tracing systems.**",
@@ -402,7 +403,7 @@ const roadmap: DocPage = {
     p("These have automated tests, but have not been used for real yet:"),
     ul(
       "A live phone call through Twilio.",
-      "A person at a real microphone. We tested the browser connection with recordings in its place.",
+      "More than a first try with a real microphone. One person has talked to it, in English through Deepgram, for under two minutes. All other tests used recorded or generated voices.",
       "On-device models inside a browser.",
       "Deepgram access tokens for browsers.",
       "OpenAI transcripts and Groq speech. Both services refused our account, for lack of credits and unaccepted terms.",
