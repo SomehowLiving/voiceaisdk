@@ -10,16 +10,44 @@ export interface MainSpeakerOptions {
   /** A recording of the caller, 16 kHz mono PCM, a few seconds long. By default the first clear voice of the call is the caller. */
   sample?: Int16Array;
   /**
+   * What to do when it is not clear who is talking. `"relaxed"` listens, so no word of the caller gets lost.
+   * `"strict"` ignores, also the caller now and then. Default `"balanced"`.
+   */
+  strictness?: Strictness;
+  /**
    * How alike a voice must be to count as the caller, from 0 to 1. Default 0.3, and 0.05 lower until a few
    * seconds of the caller have been heard. Higher ignores more people, and at some point the caller.
    */
   threshold?: number;
-  /** Accept one more voice once nobody known has talked for this long, as when the phone is passed on. Default 30000. */
+  /**
+   * Accept one more voice once nobody known has talked for this long, as when the phone is passed on. Default
+   * 30000, and never when `"strict"`. `Infinity` turns it off.
+   */
   acceptAfterMs?: number;
 }
 
+export type Strictness = "relaxed" | "balanced" | "strict";
+
+interface Rules {
+  /** How much less like the caller a voice may be once an isolator has removed the others. */
+  isolated: number;
+  /** The least a remark that is too short for a voiceprint must sound like the caller, or undefined to always listen to it. */
+  short: number | undefined;
+  /** People this many dB quieter than the caller usually is are further from the microphone. */
+  quieter: number;
+}
+export const RULES: Record<Strictness, Rules> = {
+  relaxed: { isolated: 0.1, short: undefined, quieter: Infinity },
+  balanced: { isolated: 0.05, short: -0.15, quieter: 9 },
+  strict: { isolated: 0, short: 0, quieter: 6 },
+};
+/** How much less like the caller somebody seems for every dB beyond that. */
+const PER_DB = 0.04;
+
 const RATE = 16000;
 const FRAME = 320;
+/** A pause this long separates one remark from the next. */
+const PAUSE_MS = 400;
 const FRAME_MS = 20;
 /** Voices cannot be told apart in less speech than this. */
 const MIN_MS = 1000;
@@ -50,8 +78,6 @@ const FAMILIAR_MS = 2000;
 const MAX_OTHERS = 4;
 /** Somebody who talks over the caller makes them sound less like themselves, which must not lose them their turn. */
 const OVERLAP = 0.05;
-/** How much less like the caller a voice may be once an isolator has removed the others. */
-export const ISOLATED = 0.1;
 /** An isolator learns the caller from this much of their speech, and again whenever there is this much more. */
 const CLIP_MS = 1500;
 const CLIP_MAX_MS = 10_000;
@@ -77,6 +103,9 @@ export class MainSpeaker {
   readonly #model: SpeakerModel;
   readonly #threshold: number;
   readonly #acceptAfterMs: number;
+  readonly rules: Rules;
+  /** How loud the caller usually is, in dB. */
+  #level: number | undefined;
   /** The first caller is never forgotten, whoever talks later. */
   readonly #voices: KnownVoice[] = [];
   #sample: Int16Array | undefined;
@@ -95,7 +124,9 @@ export class MainSpeaker {
   constructor(options: MainSpeakerOptions) {
     this.#model = options.model;
     this.#threshold = options.threshold ?? 0.3;
-    this.#acceptAfterMs = options.acceptAfterMs ?? 30_000;
+    const strictness = options.strictness ?? "balanced";
+    this.rules = RULES[strictness];
+    this.#acceptAfterMs = options.acceptAfterMs ?? (strictness === "strict" ? Infinity : 30_000);
     this.#sample = options.sample;
   }
 
@@ -136,10 +167,14 @@ export class MainSpeaker {
     const [, rival] = closest(this.#others.filter((voice) => voice.ms >= FAMILIAR_MS), print);
     // Once there is somebody to compare with, being closer to the caller than to them counts too.
     if (best && rival > -1) margin = 0.7 * margin + 0.3 * (alike - rival);
+    const level = 20 * Math.log10(loudness(pcm) + 1);
+    if (this.#level !== undefined) margin -= PER_DB * Math.max(0, this.#level - level - this.rules.quieter);
     if (best && margin >= 0) {
       this.#heardAt = now;
       this.#stranger = undefined;
       const sure = learn && margin >= (best.ms < EARLY_MS ? 0 : LEARN);
+      // Goes on for the whole call, because people move.
+      if (sure) this.#level = this.#level === undefined ? level : 0.8 * this.#level + 0.2 * level;
       const lesson = this.#lesson;
       if (sure && lesson && margin >= lesson.margin - 0.1) {
         this.#learn(lesson.voice, lesson.print);
@@ -158,6 +193,7 @@ export class MainSpeaker {
       this.#voices.push({ sum: print.map((v) => v * ms), ms });
       this.#clip = new Int16Array(0);
       this.#keep(pcm);
+      this.#level = level;
       this.#heardAt = now;
     } else if (ms >= MIN_MS) {
       const [same, close] = closest(this.#unsure ? [this.#unsure] : [], print);
@@ -226,11 +262,13 @@ export class SpeakerWatch {
   readonly #resampler: Resampler;
   readonly #heard: Resampler;
   readonly #scale: number;
+  readonly #rules: Rules;
   /** Frames with sound. Silence says nothing about who is talking. */
   #voiced: Frame[] = [];
   /** The last speech of anybody, with what an isolator removed. */
   readonly #around: Int16Array[] = [];
   #loudestAround = 0;
+  #quietMs = 0;
   #voicedMs = 0;
   #judgedMs = 0;
   #loudest = 0;
@@ -244,7 +282,8 @@ export class SpeakerWatch {
   #running: Promise<void> | undefined;
   #closed = false;
 
-  constructor(rate: number, judge: Judge, known: () => boolean, onVoice: (who: Who, at: number) => void) {
+  constructor(rate: number, judge: Judge, known: () => boolean, onVoice: (who: Who, at: number) => void, rules = RULES.balanced) {
+    this.#rules = rules;
     this.#resampler = new Resampler(rate, RATE);
     this.#heard = new Resampler(rate, RATE);
     this.#scale = rate / RATE;
@@ -297,11 +336,14 @@ export class SpeakerWatch {
       this.#judgedMs = this.#voicedMs;
       const margin = await this.#judge(concatPcm(this.#around));
       // It removed most of this, which is a sign of somebody else. So there is no benefit of the doubt here.
-      if (margin < ISOLATED && !this.#closed) this.#decide("other", 0);
+      if (margin < this.#rules.isolated && !this.#closed) this.#decide("other", 0);
     }
-    if (!this.#judgedMs && afterOther && this.#voicedMs >= SCRAP_MS) {
-      const margin = await this.#judge(concatPcm(this.#voiced.map((f) => f.pcm)));
-      if (margin < -OVERLAP && !this.#closed) this.#decide("other", 0);
+    // Too short to be sure, so it takes less to pass, unless somebody else was just talking.
+    const least = afterOther ? -OVERLAP : this.#rules.short;
+    const said = this.#around.length > this.#voiced.length ? this.#around : this.#voiced.map((f) => f.pcm);
+    if (!this.#judgedMs && least !== undefined && said.length * FRAME_MS >= SCRAP_MS && this.#known()) {
+      const margin = await this.#judge(concatPcm(said));
+      if (margin < least && !this.#closed) this.#decide("other", 0);
     }
     if (!this.who && this.#doubt) this.#decide(this.#doubt, 0);
     this.#closed = true;
@@ -333,7 +375,12 @@ export class SpeakerWatch {
   #hearAround(frame: Int16Array): void {
     const level = loudness(frame);
     this.#loudestAround = Math.max(this.#loudestAround * 0.999, level);
-    if (level > 60 && level > this.#loudestAround * 0.06) this.#around.push(frame);
+    if (level > 60 && level > this.#loudestAround * 0.06) {
+      // What was said before a pause may have been somebody else.
+      if (this.#quietMs >= PAUSE_MS) this.#around.length = 0;
+      this.#quietMs = 0;
+      this.#around.push(frame);
+    } else this.#quietMs += FRAME_MS;
     if (this.#around.length > WINDOW_MS / FRAME_MS) this.#around.shift();
   }
 
@@ -376,7 +423,7 @@ export class SpeakerWatch {
 function loudness(frame: Int16Array): number {
   let energy = 0;
   for (const s of frame) energy += s * s;
-  return Math.sqrt(energy / FRAME);
+  return Math.sqrt(energy / Math.max(1, frame.length));
 }
 
 /** The voice that is most like `print`, and how much. */

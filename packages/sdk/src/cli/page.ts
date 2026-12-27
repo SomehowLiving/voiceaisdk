@@ -17,9 +17,10 @@ export const page = `<!doctype html>
       </header>
 
       <form id="setup">
-        <fieldset class="wide">
+        <fieldset class="wide three">
           <legend>Language</legend>
-          <label><input type="radio" name="language" value="en" checked /><span><b>English</b><small id="en-note"></small></span></label>
+          <label><input type="radio" name="language" value="both" checked /><span><b><span lang="hi">हिन्दी</span> + English</b><small id="both-note"></small></span></label>
+          <label><input type="radio" name="language" value="en" /><span><b>English</b><small id="en-note"></small></span></label>
           <label><input type="radio" name="language" value="hi" /><span><b lang="hi">हिन्दी</b><small id="hi-note"></small></span></label>
         </fieldset>
         <fieldset>
@@ -38,6 +39,12 @@ export const page = `<!doctype html>
           <legend>Who it hears</legend>
           <label><input type="radio" name="hears" value="everyone" checked /><span><b>Everyone</b><small>Whoever talks gets an answer</small></span></label>
           <label><input type="radio" name="hears" value="me" /><span><b>Only me</b><small id="me-note">Learns your voice from your first sentence, and ignores other people</small></span></label>
+        </fieldset>
+        <fieldset class="wide three" id="strictness" hidden>
+          <legend>How strictly it ignores others</legend>
+          <label><input type="radio" name="strictness" value="relaxed" /><span><b>Relaxed</b><small>Misses the least of what you say</small></span></label>
+          <label><input type="radio" name="strictness" value="balanced" checked /><span><b>Balanced</b><small>Ignores voices further away</small></span></label>
+          <label><input type="radio" name="strictness" value="strict" /><span><b>Strict</b><small>May also miss a short "yes" from you</small></span></label>
         </fieldset>
         <fieldset class="wide">
           <legend>Who answers</legend>
@@ -139,6 +146,9 @@ fieldset.wide {
   grid-column: 1 / -1;
   display: grid;
   grid-template-columns: 1fr 1fr;
+}
+fieldset.three {
+  grid-template-columns: 1fr 1fr 1fr;
 }
 fieldset.wide label + label {
   border-top: 1px solid var(--line);

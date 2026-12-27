@@ -35,6 +35,8 @@ export interface TranscriptEvent {
   endMs: number;
   speaker?: number;
   words?: Word[];
+  /** The language of this text, from providers that report it. In a session with several languages, always set on finals. */
+  language?: string;
 }
 
 export interface Voice {
@@ -49,7 +51,13 @@ export interface ProviderContext {
   signal: AbortSignal;
   sampleRate: number;
   encoding: "pcm16";
+  /** The language of the session. With several, the one spoken last. */
   language?: string;
+  /**
+   * Every language of a session that has more than one. Speech may be in any of them, so an adapter that can
+   * detect the language should do that, and report it. One that ignores this gets the last one in `language`.
+   */
+  languages?: readonly string[];
 }
 
 export interface SpeakContext extends ProviderContext {
@@ -134,7 +142,7 @@ export interface Provider {
    * How `converse` should transcribe a caller's turn: stream audio into `listen` while the caller talks,
    * or send the finished turn to `transcribe`. Defaults to `"stream"` when `listen` exists.
    */
-  readonly turnMode?: "stream" | "batch";
+  readonly turnMode?: "stream" | "batch" | ((ctx: { languages?: readonly string[] }) => "stream" | "batch");
   /** Scripted caller turns, used by `mock()` so `converse` can run without a transport. */
   scriptedTurns?(): AsyncIterable<string> | undefined;
 }

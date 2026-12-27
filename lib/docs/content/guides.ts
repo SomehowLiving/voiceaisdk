@@ -354,6 +354,52 @@ const interruptions: DocPage = {
   ],
 };
 
+const languages: DocPage = {
+  slug: "guides/languages",
+  title: "Speak several languages",
+  description: "Follow callers who move between languages, such as Hindi and English, in the middle of a call.",
+  section,
+  blocks: [
+    p("List the languages your agent speaks. The call starts in the first one, and follows the caller when they switch:"),
+    ts(`
+      import { agent, auto, createSession } from "voiceai-sdk";
+
+      await using session = await createSession(auto(), { language: ["hi", "en"] });
+
+      session.on("language", ({ from, language }) => console.log(\`\${from} to \${language}\`));
+
+      export const run = () =>
+        session.converse(agent({ model: "groq/openai/gpt-oss-20b", instructions: "You take pizza orders." }));
+    `),
+    p("`agent()` tells the model which languages it can use and which one the caller is speaking. In your own handler, read `session.language`, and answer in that language's usual script, because the script decides how a reply is read aloud."),
+    h2("When it switches"),
+    ul(
+      "**The caller says something in another language.** From the second turn on, it takes at least three words in a language with Latin letters, or two in any other.",
+      "**The agent answers in another language**, for example after \"Can you speak Hindi?\".",
+      "**Not for words that people use in every language**, such as \"okay\", \"hello\", \"thank you\" or a number.",
+      "**Not for a few borrowed words.** \"मेरा order cancel कर दो\" stays Hindi.",
+    ),
+    p("Languages with different scripts, such as Hindi and English, are told apart by the letters of the transcript. For languages that share a script, such as Spanish and English, the session relies on what the provider detected. Cartesia's and AssemblyAI's live streams do not report that, so a call cannot follow the caller between such languages with them."),
+    h2("Providers"),
+    table(
+      ["Provider", "Listening in several languages"],
+      [
+        ["Sarvam", "Detects the language of each turn, once the caller has finished. No partial transcripts"],
+        ["ElevenLabs, OpenAI", "Live, told which languages to expect"],
+        ["AssemblyAI", "Live, told which languages to expect. Does not report which one it heard"],
+        ["Cartesia", "Live. Does not report which language it heard"],
+        ["Deepgram", "Live with Nova-3, in 55 languages. With others, it only hears the current one"],
+        ["Groq", "Detects the language of each turn. If it is not one of yours, it transcribes again in the current one"],
+        ["Whisper on the device", "Cannot detect languages. It only hears the current one"],
+      ],
+    ),
+    p("Every provider has to know every language on the list, or `createSession` fails with `unsupported`. `auto()` leaves out the ones that don't."),
+    p("**The voice stays the same person.** Sarvam and Cartesia speak English with the voice of the other language on the list, because an English voice reads Hindi with a heavy accent. ElevenLabs has one voice for everything. Other providers change the voice with the language, unless you set `voice`."),
+    h2("What we tested"),
+    p("We held live calls that moved between Hindi and English with Sarvam, Deepgram, Cartesia, ElevenLabs, AssemblyAI and Groq listening. All of them followed. The callers were generated voices, with one or two calls for each provider. Other pairs of languages, and OpenAI, have not been tried live."),
+  ],
+};
+
 const mainSpeaker: DocPage = {
   slug: "guides/main-speaker",
   title: "Listen to one person",
@@ -387,22 +433,40 @@ const mainSpeaker: DocPage = {
         ["Somebody else, during a reply", "Keeps talking"],
         ["Somebody else, right after the caller", "Ends the caller's turn there and answers it"],
         ["The caller, with a quieter voice behind them", "Listens to the whole turn. The words behind may still be transcribed"],
-        ["Less than a second of speech, like \"yes\"", "Takes it for the caller, unless somebody else was just talking. An `isolator` removes most of what others say"],
+        ["Less than a second of speech, like \"yes\"", "Ignores it if it sounds little like the caller or comes from further away. When in doubt, listens"],
         ["A new voice, after 30 seconds without the caller", "Accepts it as well, in case the phone was passed on"],
       ],
     ),
     h3("Remove the other voices"),
     p("`model` recognizes voices, but it needs about a second of speech, and can't pull two voices apart. `isolator` removes other people and noise from the sound before speech detection and transcription hear it. The session teaches it the caller's voice during the call. What it removes completely is not reported as `ignored`, because the session never hears it."),
     p("It takes about a third of a CPU core per call on a laptop, and adds about 50 ms. On a server, every call gets its own process. If the computer can't keep up, the session reports an `error` and goes on without it."),
+    h3("Turn off automatic volume"),
+    p("Browsers raise the volume when it is quiet, which makes somebody across the room as loud as the caller. Ask for the microphone without it, and distance helps to tell people apart. In our tests nothing made a bigger difference."),
+    ts(`
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
+      });
+    `),
+    h3("How strict to be"),
+    p("Sometimes it isn't clear who is talking. `strictness` decides what happens then:"),
+    table(
+      ["`strictness`", "What it does", "Good for"],
+      [
+        ["`\"relaxed\"`", "Listens when in doubt. Ignores distance, and takes every short remark for the caller's", "Phone calls, where nobody else is near"],
+        ["`\"balanced\"`", "Ignores people who are clearly further away, and short remarks that sound little like the caller", "Most calls. The default"],
+        ["`\"strict\"`", "Ignores when in doubt, and never accepts a new voice. It also misses more of the caller's own short answers, like \"yes\"", "Noisy rooms"],
+      ],
+    ),
     h3("Options"),
     table(
       ["Option", "What it does", "Default"],
       [
         ["`model`", "Recognizes voices", "Required"],
+        ["`strictness`", "What to do when it isn't clear who is talking", "`\"balanced\"`"],
         ["`isolator`", "Removes everybody but the caller from the sound: `device.isolator()`", "Off"],
         ["`sample`", "A few seconds of the caller, as 16 kHz mono PCM, when you know who will call", "Learned from the call"],
         ["`threshold`", "How alike a voice must be, from 0 to 1. Higher ignores more people, and at some point the caller", "`0.3`, and 0.05 lower for the first few seconds of the caller"],
-        ["`acceptAfterMs`", "How long the caller must be away before a new voice is accepted", "`30000`"],
+        ["`acceptAfterMs`", "How long the caller must be away before a new voice is accepted", "`30000`, or never when `\"strict\"`"],
       ],
     ),
     h3("How well it works"),
@@ -416,7 +480,18 @@ const mainSpeaker: DocPage = {
         ["The caller heard correctly while somebody else talked", "5 of 12", "6 of 12"],
       ],
     ),
-    p("These tests used `model` only, with 14 generated voices. Alone, the caller was recognized in 14 of 14 sentences, and somebody else was ignored in 13 of 14. In rougher simulated calls, with room echo and noise, it kept 106 of 112 of the caller's sentences and ignored 99 of 112 of somebody else's. In five live calls through Deepgram, Groq and Sarvam, it ignored the second person, except for one scrap of a sentence, which we then fixed."),
+    p("Those calls ran before `strictness` existed, and behaved like `\"relaxed\"`. We compared the settings in simulated calls between generated voices, each caller with the most similar other voice. These calls only test who is heard, not the transcription:"),
+    table(
+      ["In the simulated calls", "Automatic volume, `\"relaxed\"`", "No automatic volume, `\"balanced\"`", "No automatic volume, `\"strict\"`"],
+      [
+        ["Sentences by somebody else that were heard", "12 of 18", "2 of 27", "1 of 27"],
+        ["Short remarks by somebody else that were heard", "12 of 24", "2 of 36", "2 of 36"],
+        ["The caller's sentences and numbers that were heard", "23 of 30", "43 of 45", "42 of 45"],
+        ["The caller's short remarks that were heard", "10 of 12", "15 of 18", "11 of 18"],
+      ],
+    ),
+    p("Without automatic volume, the other person was 6 to 14 dB quieter than the caller. Somebody who sounds alike and is just as loud still gets through more than half of the time, with every setting."),
+    p("The next tests used `model` only, with 14 generated voices. Alone, the caller was recognized in 14 of 14 sentences, and somebody else was ignored in 13 of 14. In rougher simulated calls, with room echo and noise, it kept 106 of 112 of the caller's sentences and ignored 99 of 112 of somebody else's. In five live calls through Deepgram, Groq and Sarvam, it ignored the second person, except for one scrap of a sentence, which we then fixed."),
     ul(
       "**Two people at once is the hard case.** With a second voice about half as loud as the caller, parts of the caller's sentence were sometimes ignored.",
       "**If somebody else talks first,** they are taken for the caller. Pass a `sample` if that matters.",
@@ -632,4 +707,4 @@ const cleanup: DocPage = {
   ],
 };
 
-export const guidePages: DocPage[] = [agentVoice, phoneAgent, offline, perCaller, interruptions, mainSpeaker, testing, latency, cleanup];
+export const guidePages: DocPage[] = [agentVoice, phoneAgent, offline, perCaller, interruptions, mainSpeaker, languages, testing, latency, cleanup];

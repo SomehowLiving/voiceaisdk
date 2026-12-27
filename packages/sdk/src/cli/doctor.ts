@@ -9,6 +9,7 @@ export async function doctor({ live = false, log = console.log as (line: string)
   const input = providers();
   const english = input.pipeline({ language: "en" });
   const hindi = input.pipeline({ language: "hi" });
+  const either = input.pipeline({ language: ["hi", "en"] });
   const all = [...new Map([...english.stt, ...english.tts, ...hindi.stt, ...hindi.tts].map((provider) => [provider.name, provider])).values()];
   const row = (name: string, state: string, more = "") => log(`  ${name.padEnd(12)}${state}${more ? `  ${more}` : ""}`);
   const jobs = (provider: Provider) => [provider.transcribe || provider.listen ? "listens" : "", provider.speak ? "speaks" : ""].filter(Boolean).join(" and ");
@@ -33,7 +34,7 @@ export async function doctor({ live = false, log = console.log as (line: string)
 
   log("\nauto() would use");
   let works = false;
-  for (const [title, { stt, tts }] of [["English", english], ["Hindi", hindi]] as const) {
+  for (const [title, { stt, tts }] of [["English", english], ["Hindi", hindi], ["Both", either]] as const) {
     const usable = (list: Provider[]) => list.filter(({ name }) => states.get(name) === true).map(({ name }) => titleOf(name));
     const [ears, mouths] = [usable(stt), usable(tts)];
     works ||= ears.length > 0 && mouths.length > 0;

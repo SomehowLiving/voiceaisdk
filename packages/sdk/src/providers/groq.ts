@@ -3,6 +3,7 @@ import { decodeWav } from "../audio/wav.ts";
 import { readAllBytes } from "../audio/input.ts";
 import { createProvider } from "../provider/index.ts";
 import type { Provider } from "../types.ts";
+import { languageNamed } from "../util/languages.ts";
 import { baseLanguage, cloudClient, type CloudOptions } from "./cloud.ts";
 
 export interface GroqOptions extends CloudOptions {
@@ -42,18 +43,27 @@ export function groq(options: GroqOptions = {}): Provider {
     available: client.available,
 
     async transcribe(audio, ctx) {
-      const form = new FormData();
-      form.set("model", options.model ?? "whisper-large-v3-turbo");
-      form.set("response_format", "verbose_json");
-      form.append("timestamp_granularities[]", "word");
-      if (ctx.language) form.set("language", baseLanguage(ctx.language));
-      if (options.prompt) form.set("prompt", options.prompt);
-      const json = await client.transcribe<GroqTranscript>(`${base}/openai/v1/audio/transcriptions`, audio, ctx, form);
+      const hear = async (language: string | undefined) => {
+        const form = new FormData();
+        form.set("model", options.model ?? "whisper-large-v3-turbo");
+        form.set("response_format", "verbose_json");
+        form.append("timestamp_granularities[]", "word");
+        if (language) form.set("language", baseLanguage(language));
+        if (options.prompt) form.set("prompt", options.prompt);
+        return client.transcribe<GroqTranscript>(`${base}/openai/v1/audio/transcriptions`, audio, ctx, form);
+      };
+      let json = await hear(ctx.languages ? undefined : ctx.language);
+      // Groq answers with the name of the language ("English"), not its code.
+      let language = ctx.languages ? languageNamed(ctx.languages, json.language) : ctx.language;
+      if (ctx.languages && !language && json.text?.trim()) {
+        // Whisper took it for a language that nobody speaks here, such as Urdu instead of Hindi.
+        json = await hear(ctx.language);
+        language = ctx.language;
+      }
       return {
         text: json.text?.trim() ?? "",
         words: (json.words ?? []).map((word) => ({ text: word.word.trim(), startMs: Math.round(word.start * 1000), endMs: Math.round(word.end * 1000) })),
-        // Groq answers with the name of the language ("English"), not its code.
-        language: ctx.language,
+        language,
       };
     },
 
@@ -90,5 +100,7 @@ export function splitText(text: string, max: number): string[] {
 
 interface GroqTranscript {
   text?: string;
+  /** The English name of the language. */
+  language?: string;
   words?: { word: string; start: number; end: number }[];
 }

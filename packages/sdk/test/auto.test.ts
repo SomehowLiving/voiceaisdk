@@ -17,7 +17,9 @@ describe("auto", () => {
 
     const hindi = auto().pipeline({ language: "hi-IN" });
     assert.equal(names(hindi.stt)[0], "sarvam");
-    assert.equal(names(hindi.tts)[0], "sarvam");
+    assert.deepEqual(names(hindi.tts).slice(0, 2), ["cartesia", "sarvam"]);
+    assert.deepEqual(names(auto().pipeline({ language: ["hi", "en"] }).tts).slice(0, 2), ["cartesia", "sarvam"]);
+    for (const language of ["ta", ["hi", "ta"]]) assert.equal(names(auto().pipeline({ language }).tts)[0], "sarvam");
     // Deepgram hears Hindi but cannot speak it, and neither can Kokoro.
     assert.ok(names(hindi.stt).includes("deepgram"));
     assert.ok(!names(hindi.tts).includes("deepgram"));

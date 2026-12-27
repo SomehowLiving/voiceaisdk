@@ -14,13 +14,13 @@ const session: DocPage = {
       ["Option", "Type", "Default"],
       [
         ["`key`", "`string`", "None. Returns the open session with this key, if there is one"],
-        ["`language`", "`string`, such as `\"en\"`", "Up to the provider"],
+        ["`language`", "`string`, or a list such as `[\"hi\", \"en\"]`", "Up to the provider. With a list, it [follows the caller](/docs/guides/languages)"],
         ["`voice`", "`string`", "The provider's default"],
         ["`sampleRate`", "`8000 | 16000 | 24000 | 48000`", "`16000`"],
         ["`encoding`", "`\"pcm16\" | \"mulaw\"`", "`\"pcm16\"`"],
         ["`vad`", "`{ silenceMs?, minSpeechMs?, threshold?, unfinishedMs? }` or `false`", "`700`, `200`, `0.5`, `1500`"],
         ["`interruptions`", "`true`, `false` or `\"immediate\"`", "`true`"],
-        ["`mainSpeaker`", "`{ model, isolator?, sample?, threshold?, acceptAfterMs? }`", "Off. [Listens to one person](/docs/guides/main-speaker) only"],
+        ["`mainSpeaker`", "`{ model, isolator?, strictness?, sample?, threshold?, acceptAfterMs? }`", "Off. [Listens to one person](/docs/guides/main-speaker) only"],
         ["`endOfTurn`", "A model, such as `device.smartTurn()`", "Off. [Hears whether the caller has finished](/docs/guides/main-speaker)"],
         ["`timeoutMs`, `idleTimeoutMs`", "`number`", "No limit"],
         ["`metadata`", "`Record<string, string>`", "`{}`"],
@@ -32,7 +32,7 @@ const session: DocPage = {
       ["Method", "Returns"],
       [
         ["`transcribe(audio, { language?, timeoutMs?, signal? })`", "`{ ok, text, words, language, durationMs, provider?, reason? }`"],
-        ["`listen(stream)`", "An async iterable of `{ type, text, startMs, endMs, speaker?, words? }`"],
+        ["`listen(stream)`", "An async iterable of `{ type, text, startMs, endMs, speaker?, words?, language? }`"],
         ["`speak(text, { voice?, speed?, format?, signal? })`", "A `Speech`: await it, or iterate `{ data, ms }`"],
         ["``say`...` ``", "The spoken result, once heard"],
         ["`connect(transport)`", "Nothing. Throws if one is already connected"],
@@ -55,16 +55,17 @@ const session: DocPage = {
     `),
     p("Return a string, an async iterable of strings, or nothing to stay silent."),
     h2("Properties"),
-    p("`id`, `key`, `provider`, `state`, `closed`, `startedAt`, `metadata`, `history`, `placement`, `capabilities`, and `ext`, which holds helpers specific to a provider."),
+    p("`id`, `key`, `provider`, `state`, `closed`, `startedAt`, `metadata`, `history`, `language`, `languages`, `placement`, `capabilities`, and `ext`, which holds helpers specific to a provider."),
     h2("Events"),
     table(
       ["Event", "Payload", "When"],
       [
-        ["`transcript`", "`{ type, text, startMs, endMs }`", "The caller said something, or is saying it"],
+        ["`transcript`", "`{ type, text, startMs, endMs, language? }`", "The caller said something, or is saying it"],
         ["`speech.start`", "`{ id, text }`", "A reply starts to play"],
         ["`speech.end`", "`{ id, interrupted, heard, text, durationMs }`", "It finished or was cut off"],
         ["`interrupt`", "`{ heard, text }`", "The caller talked over it"],
         ["`ignored`", "`{ text, reason }`", "Heard and not answered: an `acknowledgement` or an `echo` during a reply, or another `speaker`"],
+        ["`language`", "`{ language, from }`", "The conversation went over to another of the session's languages"],
         ["`placement`", "`{ stage, provider, placement, reason, from?, error? }`", "A stage chose or changed provider"],
         ["`metrics`", "`{ turn, transcribeMs, replyMs, totalMs, stt, tts }`", "A turn is complete"],
         ["`error`", "`VoiceError`", "Something failed, and the session went on"],
@@ -125,7 +126,7 @@ const agentPage: DocPage = {
         ["`apology`", 'Said when the model fails. `""` says nothing', "A sentence in English or Hindi, nothing in other languages"],
       ],
     ),
-    p("Your instructions are followed by a few of ours: keep it short, no lists or markdown, and speak the session's language."),
+    p("Your instructions are followed by a few of ours: keep it short, no lists or markdown, and speak the session's language, or the one the caller is using if there are several."),
     h2("Models"),
     p("A name starts with the service, whose key is read from the environment:"),
     table(
@@ -185,7 +186,7 @@ const commands: DocPage = {
     sh(`
       npx voiceai-sdk talk
     `),
-    p("Opens a page on http://localhost:4010 where you can talk to the SDK. Choose the language, who listens, who speaks, who answers and which microphone to use. If no sound arrives, the page tells you, and the terminal logs it. Under each reply it shows what you heard before you interrupted, and where the time went. `--port` changes the port."),
+    p("Opens a page on http://localhost:4010 where you can talk to the SDK. Choose English, Hindi or both, who listens, who speaks, who answers and which microphone to use. If no sound arrives, the page tells you, and the terminal logs it. Under each reply it shows what you heard before you interrupted, and where the time went. `--port` changes the port."),
     table(
       ["Variable", "What it does"],
       [
@@ -405,7 +406,8 @@ const roadmap: DocPage = {
     ul(
       "A live phone call through Twilio.",
       "More than a first try with a real microphone. One person has talked to it, in English through Deepgram, for under two minutes. All other tests used recorded or generated voices.",
-      "[Listening to one person](/docs/guides/main-speaker) and hearing when they have finished. Both were tested with generated voices only.",
+      "[Listening to one person](/docs/guides/main-speaker) and hearing when they have finished. Both were measured with generated voices only. One person has tried the first with others in the room.",
+      "[Following a caller between languages](/docs/guides/languages). Tested live in Hindi and English, with generated voices only.",
       "On-device models inside a browser.",
       "Deepgram access tokens for browsers.",
       "OpenAI transcripts and Groq speech. Both services refused our account, for lack of credits and unaccepted terms.",
@@ -435,7 +437,7 @@ const faq: DocPage = {
     h2("Does it work without a network?"),
     p("Yes, with on-device models that are already downloaded. We tested a full conversation that way. See [Run without the cloud](/docs/guides/run-offline)."),
     h2("Which languages does it support?"),
-    p("That depends on the provider. For a whole conversation, ElevenLabs, Cartesia and AssemblyAI cover 25 languages or more each, and [Sarvam](/docs/providers/sarvam) covers Hindi, nine more Indian languages and English. Offline, only English works in both directions. More languages can be transcribed than spoken; [Compare providers](/docs/providers) has the list."),
+    p("That depends on the provider. For a whole conversation, ElevenLabs, Cartesia and AssemblyAI cover 25 languages or more each, and [Sarvam](/docs/providers/sarvam) covers Hindi, nine more Indian languages and English. Offline, only English works in both directions. More languages can be transcribed than spoken; [Compare providers](/docs/providers) has the list. A call can also [move between languages](/docs/guides/languages)."),
     h2("How do I install it?"),
     p("From source, because it isn't on npm yet:"),
     sh(`

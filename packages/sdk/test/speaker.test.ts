@@ -12,7 +12,7 @@ import { speakerFeatures, whisperFeatures } from "../src/device/features.ts";
 import { isolator, smartTurn, voiceprint } from "../src/device/index.ts";
 import { createProvider } from "../src/provider/index.ts";
 import { mock } from "../src/providers/mock.ts";
-import { MainSpeaker, SpeakerWatch } from "../src/speaker.ts";
+import { MainSpeaker, SpeakerWatch, type Strictness } from "../src/speaker.ts";
 import { silence, tick, tone, until } from "./helpers.ts";
 
 const CALLER = 200;
@@ -34,6 +34,7 @@ const byPitch: SpeakerModel = {
 
 /** Syllables, because voice activity detection takes a steady tone for background noise. */
 const voice = (hz: number, ms: number) => tone(ms, 16000, hz).map((s, i) => (i % 4800 < 4000 ? s : 0));
+const quieter = (pcm: Int16Array, db: number) => pcm.map((s) => s * 10 ** (-db / 20));
 const context = { learn: true, now: 1000, agentAt: 0 };
 
 async function follow(me: MainSpeaker, pcm: Int16Array, afterOther = false) {
@@ -95,6 +96,46 @@ describe("telling voices apart", () => {
     const me = new MainSpeaker({ model: byPitch, sample: voice(CALLER, 2000) });
     assert.deepEqual(await follow(me, voice(OTHER, 600), true), [["other", 0]]);
     assert.deepEqual(await follow(me, voice(CALLER, 600), true), []);
+  });
+
+  test("strictness decides about remarks that are too short to be sure", async () => {
+    const verdict = async (strictness: Strictness, hz: number, db = 0) => {
+      const me = new MainSpeaker({ model: byPitch, strictness });
+      for (let i = 0; i < 3; i++) await me.judge(voice(CALLER, 1500), context);
+      const watch = new SpeakerWatch(16000, (p) => me.judge(p, context), () => me.known, () => {}, me.rules);
+      watch.push(quieter(voice(hz, 500), db));
+      await watch.end();
+      return watch.who;
+    };
+    assert.equal(await verdict("strict", OTHER), "other");
+    // From across the room.
+    assert.equal(await verdict("balanced", OTHER, 16), "other");
+    assert.equal(await verdict("relaxed", OTHER, 16), undefined);
+    for (const strictness of ["relaxed", "balanced", "strict"] as const) assert.equal(await verdict(strictness, CALLER), undefined);
+  });
+
+  test("a short remark is not judged by what somebody else said before it", async () => {
+    const me = new MainSpeaker({ model: byPitch, sample: voice(CALLER, 2000), strictness: "strict" });
+    const watch = new SpeakerWatch(16000, (p) => me.judge(p, context), () => me.known, () => {}, me.rules);
+    watch.recall(concatPcm([voice(CALLER, 1400), silence(600)]));
+    // With an isolator, which left all of it.
+    const remark = voice(OTHER, 500);
+    watch.push(remark, remark.slice());
+    await watch.end();
+    assert.equal(watch.who, "other");
+  });
+
+  test("the same voice from further away counts for less, unless relaxed", async () => {
+    const drop = async (strictness: Strictness, db: number) => {
+      const me = new MainSpeaker({ model: byPitch, strictness });
+      for (let i = 0; i < 3; i++) await me.judge(voice(CALLER, 1500), context);
+      const quietly = { ...context, learn: false };
+      return (await me.judge(voice(CALLER, 1500), quietly)) - (await me.judge(quieter(voice(CALLER, 1500), db), quietly));
+    };
+    assert.ok((await drop("relaxed", 20)) < 0.01);
+    assert.ok((await drop("balanced", 6)) < 0.01);
+    assert.ok((await drop("balanced", 20)) > 0.3);
+    assert.ok((await drop("strict", 20)) > (await drop("balanced", 20)));
   });
 
   test("a sample settles who the caller is", async () => {
@@ -298,6 +339,7 @@ test("options that cannot work are refused", async () => {
   await assert.rejects(createSession(mock(), { mainSpeaker: { model }, vad: false }), /vad: false/);
   await assert.rejects(createSession(mock(), { mainSpeaker: {} as never }), /voiceprint/);
   await assert.rejects(createSession(mock(), { mainSpeaker: { model, threshold: 2 } }), /between 0 and 1/);
+  await assert.rejects(createSession(mock(), { mainSpeaker: { model, strictness: "very" as never } }), /"relaxed", "balanced" or "strict"/);
   await assert.rejects(createSession(mock(), { endOfTurn: {} as never }), /smartTurn/);
 });
 

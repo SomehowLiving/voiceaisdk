@@ -45,12 +45,16 @@ export async function ready(provider: Provider): Promise<true | string> {
   }
 }
 
+/** The `language` option for each choice on the page. */
+export const SPOKEN: Record<Language, string[]> = { both: ["hi", "en"], en: ["en"], hi: ["hi"] };
+
 export async function describe(input: AutoInput): Promise<Setup> {
   const choices = (list: Provider[]) =>
     Promise.all(list.map(async (provider): Promise<Choice> => ({ id: provider.name, title: titleOf(provider.name), local: provider.placement !== "cloud", ready: await ready(provider) })));
-  const both = async (stage: "stt" | "tts"): Promise<Record<Language, Choice[]>> => ({
-    en: await choices(input.pipeline({ language: "en" })[stage]),
-    hi: await choices(input.pipeline({ language: "hi" })[stage]),
+  const each = async (stage: "stt" | "tts"): Promise<Record<Language, Choice[]>> => ({
+    both: await choices(input.pipeline({ language: SPOKEN.both })[stage]),
+    en: await choices(input.pipeline({ language: SPOKEN.en })[stage]),
+    hi: await choices(input.pipeline({ language: SPOKEN.hi })[stage]),
   });
-  return { listen: await both("stt"), speak: await both("tts"), model: answerModel(), onlyMe: modelAvailable(true, "onnxruntime-node") };
+  return { listen: await each("stt"), speak: await each("tts"), model: answerModel(), onlyMe: modelAvailable(true, "onnxruntime-node") };
 }
