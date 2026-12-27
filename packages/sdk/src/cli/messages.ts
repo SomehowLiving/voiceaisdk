@@ -5,7 +5,7 @@ export type Language = "en" | "hi";
 
 /** What the server tells the page, next to the audio on the same socket. */
 export type ServerMessage =
-  | { type: "ready"; stages: Partial<Record<StageName, StagePlacement>>; silenceMs: number }
+  | { type: "ready"; stages: Partial<Record<StageName, StagePlacement>>; silenceMs: number; onlyMe: boolean }
   | { type: "status"; text: string }
   /** A provider failed or stopped answering, so another one took over. */
   | { type: "switched"; stages: Partial<Record<StageName, StagePlacement>>; text: string }

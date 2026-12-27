@@ -4,8 +4,8 @@ const RATE = 16000;
 const BINS = 80;
 const HOP = 160;
 
-/** Power spectra of real frames of `size` samples. Halves the frame while it can, then sums the rest directly. */
-class Fourier {
+/** Spectra of real frames of `size` samples. Halves the frame while it can, then sums the rest directly. */
+export class Fourier {
   readonly bins: number;
   readonly #size: number;
   readonly #cos: Float64Array;
@@ -26,6 +26,15 @@ class Fourier {
   power(frame: Float64Array, out: Float64Array): void {
     this.#transform(frame, 0, 1, this.#size, 0);
     for (let k = 0; k < this.bins; k++) out[k] = this.#re[k] ** 2 + this.#im[k] ** 2;
+  }
+
+  /** The first `bins` values of the spectrum, or all `size` when `re` and `im` are that long. */
+  spectrum(frame: Float64Array, re: Float64Array | Float32Array, im: Float64Array | Float32Array): void {
+    this.#transform(frame, 0, 1, this.#size, 0);
+    for (let k = 0; k < re.length; k++) {
+      re[k] = this.#re[k];
+      im[k] = this.#im[k];
+    }
   }
 
   /** Writes the transform of every `step`-th sample to `at`, using the space after it. */

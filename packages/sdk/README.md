@@ -96,12 +96,15 @@ By default every voice counts as the caller's. Two optional models, run through 
 import { device } from "voiceai-sdk/device";
 
 const session = await createSession(deepgram(), {
-  mainSpeaker: { model: device.voiceprint({ cacheDir: "./models" }) }, // ignore other people in the room
+  mainSpeaker: {
+    model: device.voiceprint({ cacheDir: "./models" }), // ignore other people in the room
+    isolator: device.isolator({ cacheDir: "./models" }), // and remove their voices from the sound
+  },
   endOfTurn: device.smartTurn({ cacheDir: "./models" }), // hear whether a pause ends the turn
 });
 ```
 
-`mainSpeaker` learns the first clear voice of the call and ignores others, reported as `ignored` with the reason `speaker`. Speech shorter than a second is too little to tell and counts as the caller's, unless somebody else was just talking. A reply only stops after about a second of the caller's voice. `voiceprint` is the [WeSpeaker](https://github.com/wenet-e2e/wespeaker) ResNet34-LM model (26 MB, CC BY 4.0, credit its authors) and `smartTurn` is Pipecat's [Smart Turn](https://github.com/pipecat-ai/smart-turn) v3.2 (9 MB, BSD-2-Clause).
+`mainSpeaker` learns the first clear voice of the call and ignores others, reported as `ignored` with the reason `speaker`. Speech shorter than a second is too little to tell and counts as the caller's, unless somebody else was just talking. A reply only stops after about a second of the caller's voice. `isolator` removes other voices and noise before anything else hears the call, which also works for short remarks and for people who talk over the caller. It takes about a third of a CPU core per call. It is Scicom's [voice-isolator-cpu](https://huggingface.co/Scicom-intl/voice-isolator-cpu) (28 MB, Apache-2.0). `voiceprint` is the [WeSpeaker](https://github.com/wenet-e2e/wespeaker) ResNet34-LM model (26 MB, CC BY 4.0, credit its authors) and `smartTurn` is Pipecat's [Smart Turn](https://github.com/pipecat-ai/smart-turn) v3.2 (9 MB, BSD-2-Clause).
 
 Events: `transcript`, `interrupt`, `ignored`, `speech.start`, `speech.end`, `placement`, `metrics` (per-turn transcribe and reply latency), `error`, `close`.
 
@@ -261,7 +264,7 @@ Deepgram, Sarvam, Cartesia, AssemblyAI and the on-device models pass the conform
 
 On 2026-12-27 we ran the turn-taking live at real speed, with Deepgram in English, Sarvam in Hindi, and Groq with Cartesia in English, again with generated callers. "Okay, yeah" and "हाँ, ठीक है" left the reply playing. "My order number is", a pause and "4572" got one answer. The agent's own voice, mixed into the microphone at about a third of its volume, no longer interrupted it. A real interruption stopped the reply 0.6 to 2.1 s after the caller started. When echo and caller overlapped, Deepgram lost some of the caller's words, and once Groq wrote down only the echo, so the caller went unheard. These are one to three calls per case.
 
-The same day we tried `mainSpeaker` and `endOfTurn` with 14 generated voices in English and Hindi. The caller was recognized in 14 of 14 sentences and somebody else ignored in 12 of 14. With a second voice underneath, 10 dB quieter, the whole sentence was kept in 11 of 14 tries, and 5 dB quieter in 9 of 14. In five live calls (two each through Deepgram and Sarvam, one through Groq) the second person was ignored and did not stop a reply, except for one scrap of a sentence, which we then fixed. Smart Turn noticed 20 of 24 unfinished sentences and took 5 of 28 finished ones for unfinished.
+The same day we tried `mainSpeaker` and `endOfTurn` with 14 generated voices in English and Hindi. The caller was recognized in 14 of 14 sentences and somebody else ignored in 13 of 14. With a second voice underneath, 10 dB quieter, the whole sentence was kept in 12 of 14 tries, and 5 dB quieter in 10 of 14. In rougher simulated calls, with room echo, noise and voices that vary, both kinds of mistake are more common: when the caller had said two sentences first, 106 of 112 of their later sentences were kept, and 99 of 112 of somebody else's ignored. In five live calls (two each through Deepgram and Sarvam, one through Groq) the second person was ignored and did not stop a reply, except for one scrap of a sentence, which we then fixed. On 27 December we compared live calls with and without `isolator`, with six pairs of generated voices, the second person further away: 9 instead of 22 of their 24 short remarks were answered, and 1 instead of 2 of their 12 sentences. The caller was heard in 12 instead of 9 of 12 tries, and correctly while the other talked in 6 instead of 5 of 12. Smart Turn noticed 20 of 24 unfinished sentences and took 5 of 28 finished ones for unfinished.
 
 Each column is one or two short conversations. Reply times include the 0.7 s of silence that ends a turn, and exclude any LLM. Silero kept 67 of the 73 clips as a single turn and missed none (65 with added noise); the built-in level detector managed 64, and 52 with noise.
 
@@ -274,7 +277,9 @@ Known limits:
 
 The page now runs from the package itself, and offers every provider. We tested it again in Chrome with recordings: an English call with an interruption, a call where ElevenLabs refused and Kokoro took over, and a Hindi call with Sarvam listening and Cartesia speaking. `auto()` and `agent()` also held short conversations in English and Hindi with a Groq model, including tools and a refused key.
 
-Not yet tested: `mainSpeaker` and `endOfTurn` with real people, `agent()` with OpenAI or OpenRouter models, a real microphone beyond one short English call through Deepgram, a real Twilio call, on-device models in a browser, downloading models through `cacheDir` (the test models were fetched beforehand), Deepgram browser tokens, and Cloudflare Workers.
+One person has tried `mainSpeaker` with other people in the room: without `isolator` it still answered them, and with it they said it worked. That is one room and one microphone, not a measurement.
+
+Not yet tested: `endOfTurn` with real people, `agent()` with OpenAI or OpenRouter models, a real microphone beyond one short English call through Deepgram, a real Twilio call, on-device models in a browser, downloading models through `cacheDir` (the test models were fetched beforehand), Deepgram browser tokens, and Cloudflare Workers.
 
 Not built yet: packages for the AI SDK, Mastra and OpenAI Agents, an OpenAI Realtime adapter, OpenTelemetry export, Google Cloud, Azure, AWS and OpenRouter providers, LiveKit and React Native.
 

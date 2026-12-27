@@ -1,16 +1,20 @@
 import type { ChildProcess } from "node:child_process";
 import { VoiceError } from "../errors.ts";
+import type { VoiceIsolatorStream } from "../types.ts";
+import type { IsolatorFiles } from "./isolator.ts";
 import type { KokoroEngine } from "./kokoro.ts";
 import type { OnnxRun } from "./onnx.ts";
 import { importPeer } from "./runtime.ts";
 import type { AsrPipeline } from "./transformers.ts";
 
 export interface WorkerSpec {
-  kind: "asr" | "tts" | "onnx";
+  kind: "asr" | "tts" | "onnx" | "isolator";
   model: string;
   device: string;
   /** The model itself, for `onnx`. */
   bytes?: Uint8Array;
+  /** The model itself, for `isolator`. */
+  files?: IsolatorFiles;
   dtype?: unknown;
   cacheDir?: string;
   progress: boolean;
@@ -22,6 +26,8 @@ type Operation =
   | { op: "load"; spec: WorkerSpec }
   | { op: "asr"; audio: Float32Array; options?: Record<string, unknown> }
   | { op: "onnx"; data: Float32Array; dims: number[] }
+  | { op: "isolate"; pcm: Int16Array }
+  | { op: "enroll"; sample?: Int16Array }
   | { op: "tts"; text: string; options?: { voice?: string; speed?: number } };
 
 export type WorkerRequest = { id: number } & Operation;
@@ -135,6 +141,18 @@ export async function isolatedOnnx(name: string, bytes: Uint8Array, providers: s
   const { worker } = await ModelWorker.start(name, { kind: "onnx", model: name, bytes, device: providers.join(), progress: false, modules }, "onnxruntime-node");
   return {
     run: async (data, dims) => (await worker.call({ op: "onnx", data, dims })) as Float32Array,
+    alive: () => worker.alive(),
+    dispose: () => worker.dispose(),
+  };
+}
+
+/** One call of a voice isolator in its own process. */
+export async function isolatedIsolator(files: IsolatorFiles, providers: string[], modules?: WorkerSpec["modules"]): Promise<VoiceIsolatorStream & Isolated> {
+  const { worker } = await ModelWorker.start("isolator", { kind: "isolator", model: "isolator", files, device: providers.join(), progress: false, modules }, "onnxruntime-node");
+  return {
+    process: async (pcm) => (await worker.call({ op: "isolate", pcm })) as Int16Array,
+    enroll: async (sample) => void (await worker.call({ op: "enroll", sample })),
+    close: () => void worker.dispose(),
     alive: () => worker.alive(),
     dispose: () => worker.dispose(),
   };

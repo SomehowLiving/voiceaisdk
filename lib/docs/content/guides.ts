@@ -360,7 +360,7 @@ const mainSpeaker: DocPage = {
   description: "Ignore other people and televisions near the caller, and hear from the sound of a pause whether they have finished.",
   section,
   blocks: [
-    p("By default, the session takes every voice for the caller's. Somebody talking in the same room gets an answer, or cuts off a reply. Two small models that run next to your code can help. Both are off until you ask for them."),
+    p("By default, the session takes every voice for the caller's. Somebody talking in the same room gets an answer, or cuts off a reply. Small models that run next to your code can help. All of them are off until you ask for them."),
     h2("Only the caller"),
     sh("npm install onnxruntime-node"),
     ts(`
@@ -368,17 +368,18 @@ const mainSpeaker: DocPage = {
       import { deepgram } from "voiceai-sdk/deepgram";
       import { device } from "voiceai-sdk/device";
 
-      const model = device.voiceprint({ cacheDir: "./models" }); // share it between calls
+      const model = device.voiceprint({ cacheDir: "./models" }); // share them between calls
+      const isolator = device.isolator({ cacheDir: "./models" });
 
       await using session = await createSession(deepgram(), {
-        mainSpeaker: { model },
+        mainSpeaker: { model, isolator },
       });
 
       session.on("ignored", ({ reason }) => {
         if (reason === "speaker") console.log("Somebody else was talking");
       });
     `),
-    p("The first clear voice of a call is the caller. The session learns it as they talk, and works with every speech-to-text provider and language. The voiceprint stays in memory and is gone when the session closes."),
+    p("The first clear voice of a call is the caller. The session learns it as they talk, so it helps to open with a question that takes a full sentence to answer. It also learns the other voices it hears, to tell them apart better. This works with every speech-to-text provider and language. Voiceprints stay in memory and are gone when the session closes."),
     table(
       ["Heard", "What the session does"],
       [
@@ -386,22 +387,36 @@ const mainSpeaker: DocPage = {
         ["Somebody else, during a reply", "Keeps talking"],
         ["Somebody else, right after the caller", "Ends the caller's turn there and answers it"],
         ["The caller, with a quieter voice behind them", "Listens to the whole turn. The words behind may still be transcribed"],
-        ["Less than a second of speech, like \"yes\"", "Takes it for the caller, unless somebody else was just talking"],
+        ["Less than a second of speech, like \"yes\"", "Takes it for the caller, unless somebody else was just talking. An `isolator` removes most of what others say"],
         ["A new voice, after 30 seconds without the caller", "Accepts it as well, in case the phone was passed on"],
       ],
     ),
+    h3("Remove the other voices"),
+    p("`model` recognizes voices, but it needs about a second of speech, and can't pull two voices apart. `isolator` removes other people and noise from the sound before speech detection and transcription hear it. The session teaches it the caller's voice during the call. What it removes completely is not reported as `ignored`, because the session never hears it."),
+    p("It takes about a third of a CPU core per call on a laptop, and adds about 50 ms. On a server, every call gets its own process. If the computer can't keep up, the session reports an `error` and goes on without it."),
     h3("Options"),
     table(
       ["Option", "What it does", "Default"],
       [
         ["`model`", "Recognizes voices", "Required"],
+        ["`isolator`", "Removes everybody but the caller from the sound: `device.isolator()`", "Off"],
         ["`sample`", "A few seconds of the caller, as 16 kHz mono PCM, when you know who will call", "Learned from the call"],
-        ["`threshold`", "How alike a voice must be, from 0 to 1. Higher ignores more people, and at some point the caller", "`0.25`"],
+        ["`threshold`", "How alike a voice must be, from 0 to 1. Higher ignores more people, and at some point the caller", "`0.3`, and 0.05 lower for the first few seconds of the caller"],
         ["`acceptAfterMs`", "How long the caller must be away before a new voice is accepted", "`30000`"],
       ],
     ),
     h3("How well it works"),
-    p("We tested it with 14 generated voices in English and Hindi. Alone, the caller was recognized in 14 of 14 sentences, and somebody else was ignored in 12 of 14. The two it missed sounded much like the caller. In five live calls through Deepgram, Groq and Sarvam, it ignored the second person, except for one scrap of a sentence, which we then fixed."),
+    p("We made 12 live calls with generated voices in English and Hindi, and a second person further from the microphone. Each call ran once without and once with the `isolator`:"),
+    table(
+      ["In the call", "`model` only", "With `isolator`"],
+      [
+        ["Short remarks by somebody else that got an answer", "22 of 24", "9 of 24"],
+        ["Whole sentences by somebody else that got an answer", "2 of 12", "1 of 12"],
+        ["The caller's sentences and numbers that were heard", "9 of 12", "12 of 12"],
+        ["The caller heard correctly while somebody else talked", "5 of 12", "6 of 12"],
+      ],
+    ),
+    p("These tests used `model` only, with 14 generated voices. Alone, the caller was recognized in 14 of 14 sentences, and somebody else was ignored in 13 of 14. In rougher simulated calls, with room echo and noise, it kept 106 of 112 of the caller's sentences and ignored 99 of 112 of somebody else's. In five live calls through Deepgram, Groq and Sarvam, it ignored the second person, except for one scrap of a sentence, which we then fixed."),
     ul(
       "**Two people at once is the hard case.** With a second voice about half as loud as the caller, parts of the caller's sentence were sometimes ignored.",
       "**If somebody else talks first,** they are taken for the caller. Pass a `sample` if that matters.",
@@ -426,11 +441,12 @@ const mainSpeaker: DocPage = {
       ["Model", "Size", "License"],
       [
         ["`device.voiceprint()`: [WeSpeaker](https://github.com/wenet-e2e/wespeaker) ResNet34-LM, trained on VoxCeleb", "26 MB", "CC BY 4.0, which asks you to credit the authors"],
+        ["`device.isolator()`: [voice-isolator-cpu](https://huggingface.co/Scicom-intl/voice-isolator-cpu) by Scicom", "28 MB", "Apache 2.0"],
         ["`device.smartTurn()`: [Smart Turn](https://github.com/pipecat-ai/smart-turn) v3.2 by Pipecat, for 23 languages", "9 MB", "BSD 2-Clause"],
       ],
     ),
     p("They are downloaded on first use. Without `cacheDir`, that happens every time your program starts. On a server they run in their own process, and each check took about a tenth of a second on a laptop. If one fails, the session reports an `error` once and goes on without it."),
-    note(undefined, "Browsers can't download the voiceprint model from its default address. Host the file yourself and pass its URL as `model`. We haven't tested either model in a browser."),
+    note(undefined, "Browsers can't download the voiceprint model from its default address. Host the file yourself and pass its URL as `model`. We haven't tested these models in a browser."),
   ],
 };
 
