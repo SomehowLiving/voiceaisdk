@@ -125,6 +125,14 @@ function receive(message: ServerMessage) {
         show("Thinking");
       }
       return;
+    case "ignored": {
+      // A partial transcript may be on screen already.
+      asking?.remove();
+      asking = undefined;
+      const turn = answering ?? lastAnswer;
+      if (turn) note(turn, message.reason === "echo" ? "It heard its own voice and ignored it." : `You said "${message.text}", so it kept going.`);
+      return;
+    }
     case "reply":
       if (message.first) {
         // You kept talking before the last reply could start, so this one answers everything.

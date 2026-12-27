@@ -21,6 +21,7 @@ import type {
 import { AsyncQueue, anySignal, isAsyncIterable, makeId, now, raceAbort } from "./util/async.ts";
 import { Emitter } from "./util/emitter.ts";
 import { heardPrefix, SentenceChunker } from "./util/sentences.ts";
+import { overheard, unfinished, type Overheard } from "./util/turns.ts";
 import { energyVad, SpeechSegmenter } from "./vad.ts";
 
 export interface VadOptions {
@@ -30,6 +31,11 @@ export interface VadOptions {
   minSpeechMs?: number;
   /** Speech probability threshold, 0 to 1. Default 0.5. */
   threshold?: number;
+  /**
+   * How much longer to wait when the caller stops in the middle of a sentence, as in "My order number is".
+   * Default 1500 ms. 0 turns this off.
+   */
+  unfinishedMs?: number;
 }
 
 export interface SessionOptions {
@@ -44,8 +50,11 @@ export interface SessionOptions {
   encoding?: Encoding;
   /** Turn detection. `false` relies on the STT provider's own end-of-utterance detection. */
   vad?: VadOptions | false;
-  /** Whether caller speech cuts off a reply (barge-in). Default true. */
-  interruptions?: boolean;
+  /**
+   * Whether caller speech cuts off a reply (barge-in). Default true: the words decide, so "okay" and the
+   * agent's own voice from a loudspeaker do not stop it. `"immediate"` stops at any speech, a little sooner.
+   */
+  interruptions?: boolean | "immediate";
   /** Hard limit on how long the session stays open. */
   timeoutMs?: number;
   /** Closes the session after this long with no audio in or out. */
@@ -125,6 +134,8 @@ export type CloseReason = "closed" | "timeout" | "idle";
 export interface SessionEvents {
   transcript: TranscriptEvent;
   interrupt: { heard: string; text: string };
+  /** Heard while the agent talked, and not treated as a turn. */
+  ignored: { text: string; reason: "acknowledgement" | "echo" };
   "speech.start": { id: string; text: string };
   "speech.end": { id: string; interrupted: boolean; heard: string; text: string; durationMs: number };
   error: VoiceError;
@@ -157,6 +168,15 @@ const OPTION_KEYS = new Set([
 const SAMPLE_RATES = [8000, 16000, 24000, 48000];
 /** How much audio `listen` keeps to replay when a provider fails before it has transcribed it. */
 const MAX_REPLAY_MS = 60_000;
+const UNFINISHED_MS = 1500;
+/** Playback reports arrive late, and rooms echo. Speech starting this soon after a reply may still be echo. */
+const ECHO_TAIL_MS = 300;
+/**
+ * How long to wait for words before transcribing what the caller has said so far. Doubles every time, because
+ * each try is a billed request.
+ */
+const PROBE_LIVE_MS = 1200;
+const PROBE_CLIP_MS = 500;
 
 interface ActiveSpeech {
   id: string;
@@ -171,6 +191,15 @@ interface ActiveSpeech {
 interface Reply {
   controller: AbortController;
   speech?: ActiveSpeech;
+}
+
+/** A reply that was playing when the caller made a sound. */
+interface Overlap {
+  speech: ActiveSpeech;
+  /** The playback position at that moment. */
+  from: number;
+  /** Set when the turn ends: whether the reply was over before the caller stopped talking. */
+  done?: boolean;
 }
 
 interface PlayResult {
@@ -201,7 +230,7 @@ export class Session implements AsyncDisposable {
   readonly #emitter = new Emitter<SessionEvents>();
   readonly #closer = new AbortController();
   readonly #vadOptions: VadOptions | false;
-  readonly #interruptions: boolean;
+  readonly #interruptions: boolean | "immediate";
   readonly #timeoutMs: number | undefined;
   readonly #idleTimeoutMs: number | undefined;
   readonly #skipped = new Map<StageName, { provider: string; reason: string }[]>();
@@ -211,6 +240,7 @@ export class Session implements AsyncDisposable {
   #conversing = false;
   #reply: Reply | undefined;
   #active: ActiveSpeech | undefined;
+  #lastSpeech: { speech: ActiveSpeech; endedAt: number } | undefined;
   #carry: string | undefined;
   #history: HistoryItem[] = [];
   #turns = 0;
@@ -882,6 +912,7 @@ export class Session implements AsyncDisposable {
       if (!combined.aborted && !isAbortError(error)) this.#emitter.emit("error", toVoiceError(error, this.provider) as VoiceError);
     } finally {
       if (this.#active === speech) this.#active = undefined;
+      if (speech.started) this.#lastSpeech = { speech, endedAt: now() };
     }
     const text = speech.segments.map((s) => s.text).filter(Boolean).join(" ");
     const heard = speech.interrupted ? speech.heard : text;
@@ -914,7 +945,7 @@ export class Session implements AsyncDisposable {
 
   async #respond(handler: TurnHandler, text: string, endedAt: number, transcriptAt = now()): Promise<void> {
     const turn = ++this.#turns;
-    const said = this.#carry ? `${this.#carry} ${text}` : text;
+    const said = this.#carry ? `${this.#carry} ${text}`.trim() : text;
     this.#carry = undefined;
     const reply: Reply = { controller: new AbortController() };
     this.#reply = reply;
@@ -1000,6 +1031,9 @@ export class Session implements AsyncDisposable {
       let turn: CallerTurn | undefined;
       let queue: Promise<void> = Promise.resolve();
       let latest = 0;
+      let resumed = () => {};
+      const unfinishedMs = this.#vadOptions.unfinishedMs ?? UNFINISHED_MS;
+      const silenceMs = this.#vadOptions.silenceMs ?? 700;
 
       for await (const chunk of transport.input) {
         if (this.closed) break;
@@ -1013,31 +1047,56 @@ export class Session implements AsyncDisposable {
         }
         for (const event of await segmenter.push(pcm)) {
           if (event.type === "start") {
-            if (this.#interruptions) this.#cut();
-            turn = new CallerTurn(this, slot, rate, preroll, ++latest);
+            const over = this.#overlap();
+            const held = !!this.#interruptions && over !== undefined && over.speech === this.#active;
+            if (this.#interruptions && !held) this.#cut();
+            turn = new CallerTurn(this, slot, rate, preroll, ++latest, over, held);
             preroll = [];
+            resumed();
           } else if (turn) {
             const finished = turn;
             turn = undefined;
             const endedAt = now();
             finished.end();
-            queue = queue.then(async () => {
-              const result = await finished.result.catch((error: unknown) => {
+            // Settled now, because a transcript can take seconds to arrive.
+            if (finished.over) finished.over.done = this.#overBefore(finished.over.speech, endedAt - silenceMs);
+            // Judged right away: the queue is still busy with the reply this turn may have to stop.
+            const judged = finished.result
+              .then((result) => this.#judgeTurn(finished, result))
+              .catch((error: unknown) => {
                 if (!this.closed && !isAbortError(error)) this.#emitter.emit("error", toVoiceError(error, slot.current.name) as VoiceError);
                 return undefined;
               });
-              const text = result?.text.trim();
-              if (!text || this.closed) return;
+            queue = queue.then(async () => {
+              const result = await judged;
+              if (this.closed) return;
               const transcriptAt = now();
+              if (!result) {
+                // Only a noise, but it stopped a reply that had not started. Answer what was asked before it.
+                if (this.#carry && finished.seq === latest) await this.#respond(handler, "", endedAt, transcriptAt);
+                return;
+              }
+              const { text } = result;
               this.#emitter.emit("transcript", {
                 type: "final",
                 text,
                 startMs: 0,
                 endMs: Math.round(samplesToMs(finished.samples, rate)),
-                ...(result!.words?.length ? { words: result!.words } : {}),
+                ...(result.words?.length ? { words: result.words } : {}),
               });
+              const merges = () => finished.seq < latest;
+              const incomplete = unfinishedMs > 0 && unfinished(this.#carry ? `${this.#carry} ${text}` : text, this.language);
+              if (incomplete && !merges()) {
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                await new Promise<void>((resolve) => {
+                  resumed = resolve;
+                  timer = setTimeout(resolve, unfinishedMs);
+                });
+                clearTimeout(timer);
+                if (this.closed) return;
+              }
               // The caller has started another turn already: merge instead of answering half a sentence.
-              if (this.#interruptions && finished.seq < latest) {
+              if ((this.#interruptions || incomplete) && merges()) {
                 this.#carry = this.#carry ? `${this.#carry} ${text}` : text;
                 return;
               }
@@ -1047,6 +1106,7 @@ export class Session implements AsyncDisposable {
         }
       }
       turn?.cancel();
+      resumed();
       this.#reply?.controller.abort();
       this.#active?.controller.abort();
       await queue;
@@ -1073,12 +1133,25 @@ export class Session implements AsyncDisposable {
       }
     }.call(this);
     let queue: Promise<void> = Promise.resolve();
+    let over: Overlap | undefined;
     for await (const event of this.#listenWith(provider, source, () => transport.inputSampleRate, this.language, this.#closer.signal)) {
-      this.#emitter.emit("transcript", event);
-      if (event.text.trim() && this.#interruptions) this.#cut();
-      if (event.type === "final" && event.text.trim()) {
+      const final = event.type === "final";
+      let text = event.text.trim();
+      if (text) over ??= this.#overlap();
+      if (text && over) {
+        const judged = this.#judge(over, text, final);
+        if (final) over = undefined;
+        if (judged.kind !== "speech") {
+          if (judged.kind !== "unsure") this.#ignore(final, text, judged.kind);
+          continue;
+        }
+        text = judged.text;
+      }
+      this.#emitter.emit("transcript", text === event.text.trim() ? event : { ...event, text });
+      if (text && this.#interruptions) this.#cut();
+      if (final && text) {
         const endedAt = now();
-        queue = queue.then(() => this.#respond(handler, event.text.trim(), endedAt, endedAt));
+        queue = queue.then(() => this.#respond(handler, text, endedAt, endedAt));
       }
     }
     this.#reply?.controller.abort();
@@ -1096,8 +1169,75 @@ export class Session implements AsyncDisposable {
   }
 
   /** @internal Used by CallerTurn. */
-  _emitPartial(event: TranscriptEvent): void {
-    this.#emitter.emit("transcript", event);
+  _partial(turn: CallerTurn, event: TranscriptEvent): void {
+    if (!turn.over) return this.#emitter.emit("transcript", event);
+    const judged = this.#judge(turn.over, event.text, false);
+    if (judged.kind === "speech") this.#release(turn);
+    // Shown once it is clear that these are the caller's words, and that they want an answer.
+    if (!turn.held && judged.kind !== "echo") {
+      this.#emitter.emit("transcript", judged.kind === "speech" ? { ...event, text: judged.text } : event);
+    }
+  }
+
+  /** @internal Used by CallerTurn: judges a clip of the turn so far. An error counts as speech. */
+  _probed(turn: CallerTurn, text: string | undefined): void {
+    if (text === undefined || this.#judge(turn.over!, text, false).kind === "speech") this.#release(turn);
+  }
+
+  // ---------------------------------------------------------------- talking over the agent
+
+  /** The reply that is playing, or stopped so recently that a microphone may still pick it up. */
+  #overlap(): Overlap | undefined {
+    if (this.#interruptions === "immediate" || !this.#transport) return undefined;
+    const last = this.#lastSpeech && now() - this.#lastSpeech.endedAt < ECHO_TAIL_MS ? this.#lastSpeech.speech : undefined;
+    const speech = this.#active?.started ? this.#active : last;
+    return speech && { speech, from: this.#transport.played() };
+  }
+
+  #overBefore(speech: ActiveSpeech, time: number): boolean {
+    return this.#active !== speech && !(this.#lastSpeech?.speech === speech && this.#lastSpeech.endedAt > time);
+  }
+
+  #judge({ speech, from, done }: Overlap, text: string, final: boolean): Overheard {
+    const rate = this.#transport?.outputSampleRate ?? this.sampleRate;
+    const played = this.#transport?.played() ?? from;
+    // Speech is noticed a little after it starts, and playback is reported a little after it is heard.
+    const said = speech.segments.filter((s) => s && s.end >= from - msToSamples(2000, rate) && s.start <= played + msToSamples(500, rate));
+    const asked = said.some((s) => {
+      const near = s.start + (s.end - s.start) * 0.7;
+      return s.done && near <= from && /[?？؟]["'”’)]*$/.test(s.text);
+    });
+    return overheard(text, { agent: said.map((s) => s.text).join(" "), asked, agentDone: done ?? this.#overBefore(speech, now()), final });
+  }
+
+  /** The caller wants the floor. */
+  #release(turn: CallerTurn): void {
+    if (!turn.held) return;
+    turn.held = false;
+    if (!this.#interruptions) return;
+    turn.stopped = true;
+    this.#cut();
+  }
+
+  #ignore(final: boolean, text: string, reason: "acknowledgement" | "echo"): void {
+    if (final) this.#emitter.emit("ignored", { text, reason });
+  }
+
+  /** What a finished turn asks for, or nothing. */
+  #judgeTurn(turn: CallerTurn, result: ProviderTranscript): ProviderTranscript | undefined {
+    const text = result.text.trim();
+    if (!text) return undefined;
+    if (!turn.over) return { ...result, text };
+    const judged = this.#judge(turn.over, text, true);
+    if (judged.kind === "speech") {
+      this.#release(turn);
+      // Word times still cover the whole turn, so they only fit an unshortened text.
+      return judged.text === text ? { ...result, text } : { text: judged.text };
+    }
+    // The reply has stopped for this turn already, so silence would leave the caller hanging.
+    if (judged.kind === "acknowledgement" && turn.stopped) return { ...result, text };
+    if (judged.kind !== "unsure") this.#ignore(true, text, judged.kind);
+    return undefined;
   }
 
   /** The language model should know how the conversation started, and how much of it was heard. */
@@ -1125,14 +1265,24 @@ export class Session implements AsyncDisposable {
 class CallerTurn {
   readonly seq: number;
   readonly result: Promise<ProviderTranscript>;
+  /** The reply this turn talks over, if any. */
+  readonly over: Overlap | undefined;
+  /** That reply is still playing, because it is not clear yet that the caller wants to stop it. */
+  held = false;
+  /** This turn stopped that reply. */
+  stopped = false;
+  #done = false;
+  #words = false;
   #chunks: Int16Array[] = [];
   #queue: AsyncQueue<Int16Array> | undefined;
   #resolveEnd!: () => void;
   readonly #ended = new Promise<void>((resolve) => (this.#resolveEnd = resolve));
   readonly #controller = new AbortController();
 
-  constructor(session: Session, slot: StageSlot, rate: number, preroll: Int16Array[], seq: number) {
+  constructor(session: Session, slot: StageSlot, rate: number, preroll: Int16Array[], seq: number, over: Overlap | undefined, held: boolean) {
     this.seq = seq;
+    this.over = over;
+    this.held = held;
     this.#chunks.push(...preroll);
     const signal = anySignal(this.#controller.signal, session._closeSignal);
     const provider = slot.current;
@@ -1148,9 +1298,13 @@ class CallerTurn {
           const words: Word[] = [];
           for await (const event of session._listenTurn(provider, this.#queue, rate, signal)) {
             if (event.type === "partial") {
-              session._emitPartial({ ...event, text: [...parts, event.text].join(" ").trim() });
+              this.#words ||= !!event.text.trim();
+              session._partial(this, { ...event, text: [...parts, event.text].join(" ").trim() });
             } else if (event.text.trim()) {
+              this.#words = true;
               parts.push(event.text.trim());
+              // Some providers finish a phrase without a partial first. A caller who goes on talking still stops the reply.
+              if (this.held && !this.#done) session._probed(this, parts.join(" "));
               if (event.words) words.push(...event.words);
             }
           }
@@ -1167,6 +1321,22 @@ class CallerTurn {
       return session._transcribeTurn(slot, concatPcm(this.#chunks), rate, signal);
     })();
     this.result.catch(() => {});
+    if (held) void this.#probe(session, slot, rate, signal, streaming ? PROBE_LIVE_MS : PROBE_CLIP_MS);
+  }
+
+  /** Without a live transcript, the words so far come from transcribing the turn before it is over. */
+  async #probe(session: Session, slot: StageSlot, rate: number, signal: AbortSignal, waitMs: number): Promise<void> {
+    for (; ; waitMs *= 2) {
+      await new Promise<void>((resolve) => unref(setTimeout(resolve, waitMs)));
+      if (!this.held || this.#done || this.#words || signal.aborted) return;
+      let text: string | undefined;
+      try {
+        text = (await session._transcribeTurn(slot, concatPcm(this.#chunks), rate, signal)).text;
+      } catch {
+        // Better to stop for nothing than to talk over a caller who cannot be understood.
+      }
+      if (this.held && !this.#done && !signal.aborted) session._probed(this, text);
+    }
   }
 
   get samples(): number {
@@ -1179,6 +1349,7 @@ class CallerTurn {
   }
 
   end(): void {
+    this.#done = true;
     this.#queue?.end();
     this.#resolveEnd();
   }
@@ -1283,8 +1454,11 @@ function validateOptions(options: SessionOptions, stages: Partial<Record<StageNa
       throw new VoiceError("unsupported", { message: `${key} must be a positive number` });
     }
   }
+  if (options.interruptions !== undefined && typeof options.interruptions !== "boolean" && options.interruptions !== "immediate") {
+    throw new VoiceError("unsupported", { message: 'interruptions must be true, false or "immediate"' });
+  }
   if (options.vad) {
-    const allowed = new Set(["silenceMs", "minSpeechMs", "threshold"]);
+    const allowed = new Set(["silenceMs", "minSpeechMs", "threshold", "unfinishedMs"]);
     const extra = Object.keys(options.vad).filter((k) => !allowed.has(k));
     if (extra.length) throw new VoiceError("unsupported", { message: `Unknown vad option: ${extra.join(", ")}` });
   }

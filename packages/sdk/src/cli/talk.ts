@@ -103,6 +103,7 @@ export async function startTalk({ port = 4010, log = console.log as (line: strin
       }
 
       session.on("transcript", (e) => tell({ type: "said", text: e.text, final: e.type === "final" }));
+      session.on("ignored", (e) => tell({ type: "ignored", ...e }));
       session.on("speech.start", () => tell({ type: "speaking" }));
       session.on("speech.end", ({ heard, text, interrupted }) => tell({ type: "spoken", heard, text, interrupted }));
       session.on("metrics", (metrics) => tell({ type: "timing", metrics }));

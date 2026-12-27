@@ -27,7 +27,7 @@ const howItWorks: DocPage = {
     h2("One turn, step by step"),
     ol(
       "The transport hands caller audio to the session, which converts it to the rate each stage needs.",
-      "The `vad` stage hears speech start. If a reply is playing, it stops.",
+      "The `vad` stage hears speech start. If a reply is playing, it stops once the words show that the caller [wants the floor](/docs/guides/interruptions).",
       "The `stt` stage transcribes, during the turn if it can stream, or after it if it can't.",
       "The caller is quiet for `silenceMs`. The turn is over and your handler gets the text.",
       "Your handler returns the reply. The session cuts it into sentences and hands each to the `tts` stage.",
