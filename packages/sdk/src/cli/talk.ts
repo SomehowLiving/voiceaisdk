@@ -33,9 +33,9 @@ const LINES: Record<Language, { ask: string; repeat: string; unreachable: string
   },
 };
 const INSTRUCTIONS: Record<Language, string> = {
-  en: "You are a friendly voice assistant in a demo of a voice SDK.",
+  en: "You are a friendly voice assistant in a demo of a voice SDK. If they want Hindi, tell them to hang up and choose Hindi at the top of the page.",
   // The default voices are women's.
-  hi: "You are a friendly voice assistant in a demo of a voice SDK. Use everyday spoken Hindi, keep common English words in English, and speak of yourself in the feminine.",
+  hi: "You are a friendly voice assistant in a demo of a voice SDK. Use everyday spoken Hindi. Keep common English words in English, written in Latin letters, like \"table book हो गई है\". Speak of yourself in the feminine.",
 };
 
 interface Wishes {

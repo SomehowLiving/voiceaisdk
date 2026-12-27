@@ -386,7 +386,7 @@ const sarvam: DocPage = {
     table(
       ["Language", "Code", "Default voice"],
       [
-        ["Hindi", "`hi`", "`aparna_hi_customer`"],
+        ["Hindi", "`hi`", "`ishita_enhi_companion`"],
         ["English", "`en` or `en-IN`", "`aparna_en_companion`"],
         ["Bengali", "`bn`", "`roopa_bn_conversational`"],
         ["Gujarati", "`gu`", "`pooja_gu_conversational`"],

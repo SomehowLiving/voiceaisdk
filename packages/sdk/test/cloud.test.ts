@@ -237,7 +237,7 @@ describe("cartesia()", () => {
     assert.deepEqual(json(), {
       model_id: "sonic-3.6",
       transcript: "नमस्ते",
-      voice: "4459a9a5-69d6-4680-b970-e13dc51845b6",
+      voice: "ce45ddca-5f4b-4047-ada3-3fce2bc78acd",
       language: "hi",
       output_format: { container: "raw", encoding: "pcm_s16le", sample_rate: 16000 },
     });

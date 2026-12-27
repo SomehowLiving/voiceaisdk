@@ -34,7 +34,7 @@ const VOICES: Record<string, string> = {
   ja: "7ca2afba-a719-4f06-9af2-ea2b8e3cf14c",
   pt: "8a6d0b8e-8cd8-4952-a41e-b7af18662135",
   zh: "0f5ac064-30c7-4cf6-8748-d275f682a0d5",
-  hi: "4459a9a5-69d6-4680-b970-e13dc51845b6",
+  hi: "ce45ddca-5f4b-4047-ada3-3fce2bc78acd",
   ko: "1a602be4-3b57-4bef-a270-dfa5efed0541",
   it: "526ab945-9cbf-4bd2-9c72-3833d55d4c68",
   nl: "da743a82-ddf2-4d9b-8eb8-ff67ca0b138e",

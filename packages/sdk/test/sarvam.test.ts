@@ -101,7 +101,7 @@ describe("sarvam()", () => {
     await hindi.speak("नमस्ते", { speed: 1.2 });
     assert.equal(calls[0].url, "https://api.sarvam.ai/text-to-speech/stream");
     const { speaker, language_code, output_audio_codec, speech_sample_rate, pace } = body();
-    assert.deepEqual([speaker, language_code, output_audio_codec, speech_sample_rate, pace], ["aparna_hi_customer", "hi-IN", "linear16", 16000, 1.2]);
+    assert.deepEqual([speaker, language_code, output_audio_codec, speech_sample_rate, pace], ["ishita_enhi_companion", "hi-IN", "linear16", 16000, 1.2]);
     await using odia = await createSession(provider, { language: "or" });
     await odia.speak("ନମସ୍କାର");
     assert.equal(body().language_code, "od-IN");
